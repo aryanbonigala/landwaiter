@@ -1,0 +1,343 @@
+package gateway
+
+import (
+	"bufio"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aryanbonigala/landwaiter/internal/analyze"
+	"github.com/aryanbonigala/landwaiter/internal/artifact"
+	"github.com/aryanbonigala/landwaiter/internal/intel"
+	"github.com/aryanbonigala/landwaiter/internal/ledger"
+	"github.com/aryanbonigala/landwaiter/internal/policy"
+)
+
+// maxArtifact bounds how much is spooled to disk for one download.
+const maxArtifact = 4 << 30
+
+// notPerformed is reported with every decision so that nobody mistakes the
+// scope of the checks.
+var notPerformed = []string{
+	"behavioural sandbox execution",
+	"provenance and signature verification",
+	"native binary analysis",
+	"typosquatting and maintainer-change analysis",
+}
+
+// handle processes one decrypted request to an inspected host.
+func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, scheme, host string) {
+	name := strings.Split(host, ":")[0]
+	if g.Policy.Trusts(name, r.URL.EscapedPath()) {
+		g.forward(w, r, scheme, host, nil)
+		return
+	}
+	if isGitService(r) {
+		g.git(w, r, scheme, host)
+		return
+	}
+	if g.Enforced && !readOnly(r) {
+		g.refuse(w, r, name, "enforced mode permits downloads only")
+		return
+	}
+	g.forward(w, r, scheme, host, g.inspectResponse)
+}
+
+// readOnly limits an enforced agent to requests that fetch. npm's audit
+// endpoint is the one POST that installers need.
+func readOnly(r *http.Request) bool {
+	return r.Method == http.MethodGet || r.Method == http.MethodHead ||
+		r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/-/npm/v1/security/")
+}
+
+var hopHeaders = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
+	"Te", "Trailer", "Transfer-Encoding", "Upgrade"}
+
+type responder func(w http.ResponseWriter, r *http.Request, scheme, host string, resp *http.Response)
+
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host string, then responder) {
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	out.URL.Scheme, out.URL.Host, out.Host = scheme, host, host
+	for _, h := range hopHeaders {
+		out.Header.Del(h)
+	}
+	if then != nil {
+		// A partial or encoded body cannot be judged as the artifact it becomes.
+		for _, h := range []string{"Range", "If-Range", "Accept-Encoding"} {
+			out.Header.Del(h)
+		}
+	}
+	if r.ContentLength == 0 {
+		out.Body = nil
+	}
+	resp, err := g.transport.RoundTrip(out)
+	if err != nil {
+		http.Error(w, "landwaiter: upstream request failed: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if then != nil && resp.StatusCode < 300 && r.Method != http.MethodHead {
+		then(w, r, scheme, host, resp)
+		return
+	}
+	copyHeader(w, resp)
+	w.WriteHeader(resp.StatusCode)
+	flushCopy(w, resp.Body)
+}
+
+func copyHeader(w http.ResponseWriter, resp *http.Response) {
+	for k, v := range resp.Header {
+		w.Header()[k] = v
+	}
+	for _, h := range hopHeaders {
+		w.Header().Del(h)
+	}
+	if resp.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+}
+
+func flushCopy(w http.ResponseWriter, r io.Reader) {
+	f, _ := w.(http.Flusher)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			if f != nil {
+				f.Flush()
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme, host string, resp *http.Response) {
+	name := strings.Split(host, ":")[0]
+	body := bufio.NewReaderSize(resp.Body, 64<<10)
+	ct := resp.Header.Get("Content-Type")
+	stream := !g.Enforced && strings.HasPrefix(ct, "text/event-stream") && !matchHost(name, artifactHosts)
+	var head []byte
+	if !stream {
+		head, _ = body.Peek(512)
+	}
+	enc := strings.ToLower(resp.Header.Get("Content-Encoding"))
+	if enc != "" && enc != "identity" {
+		// We asked for no encoding. Some file servers label .tar.gz files this way.
+		if artifact.Sniff(head) == artifact.FmtUnknown || enc != "gzip" && enc != "x-gzip" {
+			g.refuse(w, r, name+r.URL.Path, "server sent a content encoding that cannot be inspected")
+			return
+		}
+	}
+	if stream || !isArtifact(name, r.URL.Path, ct, head) {
+		copyHeader(w, resp)
+		w.WriteHeader(resp.StatusCode)
+		flushCopy(w, body)
+		return
+	}
+	ref := identify(name, r.URL.EscapedPath())
+	ref.Source = sourceURL(scheme, host, r.URL)
+	unnamed := ref.Kind == artifact.File && matchHost(name, registryHosts)
+	rec, spool, err := g.investigate(r.Context(), ref, unnamed, body, resp.ContentLength, resp.Header.Get("Last-Modified"))
+	if err != nil {
+		g.log(ledger.Event{Session: session(r.Context()), Type: "decision", Verdict: policy.Failed, Label: ref.Label(), Reasons: []string{"download could not be inspected"}})
+		g.Log.Printf("investigate %s: %v", ref.Source, err)
+		http.Error(w, "landwaiter: ANALYSIS_FAILED: download could not be inspected", http.StatusBadGateway)
+		return
+	}
+	defer func() {
+		spool.Close()
+		g.retire(spool.Name(), rec)
+	}()
+	if rec.Decision.Verdict != policy.Approved {
+		deny(w, rec)
+		return
+	}
+	copyHeader(w, resp)
+	w.Header().Set("Content-Length", strconv.FormatInt(rec.Evidence.Ref.Size, 10))
+	w.Header().Set("X-Landwaiter-Digest", rec.Evidence.Ref.Digest)
+	w.WriteHeader(resp.StatusCode)
+	// The descriptor opened before analysis is the one that is sent, so nothing
+	// can swap the file in between.
+	io.Copy(w, io.NewSectionReader(spool, 0, rec.Evidence.Ref.Size))
+}
+
+// deny explains a refusal in the forms package managers display.
+func deny(w http.ResponseWriter, rec *ledger.Record) {
+	msg := Explain(rec.Decision.Verdict, rec.Evidence.Ref.Label(), rec.Evidence.Ref.Digest, rec.Decision.Reasons)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Landwaiter-Verdict", string(rec.Decision.Verdict))
+	w.WriteHeader(http.StatusForbidden)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// Explain is the one-line account of a decision.
+func Explain(v policy.Verdict, label, digest string, reasons []string) string {
+	return fmt.Sprintf("landwaiter %s %s (%s): %s", v, label, digest, strings.Join(reasons, "; "))
+}
+
+// investigate spools body, analyses it and records the decision. The returned
+// file is open and positioned anywhere; the caller owns it.
+func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, unnamed bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
+	start := time.Now()
+	f, err := os.CreateTemp(filepath.Join(g.Ledger.Dir, "quarantine"), "incoming-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	fail := func(err error) (*ledger.Record, *os.File, error) {
+		f.Close()
+		os.Remove(f.Name())
+		return nil, nil, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, maxArtifact+1))
+	switch {
+	case err != nil:
+		return fail(err)
+	case n > maxArtifact:
+		return fail(errors.New("artifact is larger than the inspection limit"))
+	case want >= 0 && n != want:
+		return fail(fmt.Errorf("short download: %d of %d bytes", n, want))
+	}
+	ref.Size, ref.Digest = n, "sha256:"+hex.EncodeToString(h.Sum(nil))
+
+	ev := policy.Evidence{Ref: ref, Skipped: notPerformed}
+	if unnamed {
+		ev.Failures = append(ev.Failures, "package name and version could not be determined")
+	}
+	if t, err := http.ParseTime(modified); err == nil {
+		ev.AgeHours = max(time.Since(t).Hours(), 0.01)
+	}
+	intelDone := g.lookup(ctx, ref)
+	cached := g.static(ctx, &ev, func() *artifact.Contents {
+		return artifact.Open(f, n, path.Base(ref.Source), artifact.DefaultLimits)
+	})
+	rec, err := g.decide(ctx, &ev, intelDone, start, cached)
+	if err != nil {
+		return fail(err)
+	}
+	return rec, f, nil
+}
+
+type intelResult struct {
+	rep *intel.Report
+	err error
+}
+
+// lookup starts the intelligence query so it runs alongside the analysis.
+func (g *Gateway) lookup(ctx context.Context, ref artifact.Ref) <-chan intelResult {
+	ch := make(chan intelResult, 1)
+	if !intel.Supports(ref) {
+		ch <- intelResult{}
+		return ch
+	}
+	go func() {
+		rep, err := g.Intel.Lookup(ctx, ref)
+		ch <- intelResult{rep, err}
+	}()
+	return ch
+}
+
+// static fills in the static analysis, from cache when bytes, identity and
+// rules are unchanged. It reports whether the cache was used.
+func (g *Gateway) static(ctx context.Context, ev *policy.Evidence, open func() *artifact.Contents) bool {
+	label := ev.Ref.Label()
+	if ev.Ref.Kind == artifact.File {
+		label = path.Base(ev.Ref.Source) // the name decides which rules apply
+	}
+	if res, opaque, ok := g.Ledger.Static(ev.Ref.Digest, label); ok {
+		ev.Static, ev.Opaque = res, opaque && ev.Ref.Kind == artifact.File
+		return true
+	}
+	select {
+	case g.slots <- struct{}{}:
+		defer func() { <-g.slots }()
+	case <-ctx.Done():
+		ev.Failures = append(ev.Failures, "static analysis was cancelled")
+		return false
+	}
+	defer func() {
+		// A parser bug on hostile input must not become an approval.
+		if p := recover(); p != nil {
+			g.Log.Printf("analysis panic for %s: %v", ev.Ref.Digest, p)
+			ev.Failures = append(ev.Failures, "static analysis crashed")
+		}
+	}()
+	c := open()
+	ev.Static = analyze.Run(ev.Ref, c)
+	ev.Opaque = c.Opaque && ev.Ref.Kind == artifact.File
+	if ev.Static.Incomplete {
+		ev.Failures = append(ev.Failures, "static analysis did not finish")
+		return false
+	}
+	if c.Failed {
+		ev.Failures = append(ev.Failures, "artifact could not be read completely")
+		return false
+	}
+	if err := g.Ledger.SaveStatic(ev.Ref.Digest, label, ev.Static, c.Opaque); err != nil {
+		g.Log.Printf("static cache: %v", err)
+	}
+	return false
+}
+
+func (g *Gateway) decide(ctx context.Context, ev *policy.Evidence, ch <-chan intelResult, start time.Time, cached bool) (*ledger.Record, error) {
+	in := <-ch
+	ev.Intel = in.rep
+	if in.err != nil {
+		g.Log.Printf("intelligence for %s: %v", ev.Ref.Label(), in.err)
+		if g.Policy.IntelRequired {
+			ev.Failures = append(ev.Failures, "malware intelligence could not be checked")
+		} else {
+			ev.Skipped = append([]string{"malware intelligence (unavailable)"}, ev.Skipped...)
+		}
+	}
+	human, err := g.Ledger.Approval(ev.Ref.Digest)
+	if err != nil {
+		return nil, fmt.Errorf("approvals: %w", err)
+	}
+	ev.Human = human
+	rec := &ledger.Record{Session: session(ctx), Time: time.Now().UTC(), Evidence: *ev, Decision: g.Policy.Evaluate(*ev),
+		Millis: time.Since(start).Milliseconds(), Cached: cached}
+	return rec, g.Ledger.Save(*rec)
+}
+
+// retire deletes released spools and keeps refused ones as evidence.
+func (g *Gateway) retire(name string, rec *ledger.Record) {
+	if rec.Decision.Verdict == policy.Approved {
+		os.Remove(name)
+		return
+	}
+	hexDigest := strings.TrimPrefix(rec.Evidence.Ref.Digest, "sha256:")
+	if err := os.Rename(name, filepath.Join(filepath.Dir(name), hexDigest)); err != nil {
+		os.Remove(name)
+	}
+}
+
+func gunzip(b []byte, limit int64) ([]byte, error) {
+	zr, err := gzip.NewReader(strings.NewReader(string(b)))
+	if err != nil {
+		return nil, err
+	}
+	out, err := io.ReadAll(io.LimitReader(zr, limit+1))
+	if err == nil && int64(len(out)) > limit {
+		err = errors.New("request is too large")
+	}
+	return out, err
+}
