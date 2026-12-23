@@ -342,7 +342,7 @@ func runCmd(h string, args []string) (int, error) {
 	o := enforce.Options{Home: h}
 	var env list
 	fs.StringVar(&o.Image, "image", "node:24-bookworm", "container image that holds the agent")
-	fs.StringVar(&o.Gateway, "gateway-image", "ghcr.io/aryanbonigala/landwaiter:"+version, "gateway image")
+	fs.StringVar(&o.Gateway, "gateway-image", "landwaiter-gateway", "gateway image, built as described in docs/enforced.md")
 	fs.StringVar(&o.Workspace, "workspace", ".", "directory the agent may change")
 	fs.StringVar(&o.Runtime, "runtime", "", "OCI runtime, such as runsc for gVisor")
 	fs.StringVar(&o.Memory, "memory", "4g", "memory limit")
@@ -425,11 +425,11 @@ func scan(args []string) (int, error) {
 	asJSON := fs.Bool("json", false, "print the full record as JSON")
 	sarif := fs.Bool("sarif", false, "print findings as SARIF 2.1.0")
 	kind := fs.String("kind", "", "npm, pypi, crates.io or file (guessed from the name)")
-	fs.Parse(args)
-	if fs.NArg() != 1 {
+	arg, ok := parseOne(fs, args)
+	if !ok {
 		return 2, errors.New("usage: landwaiter scan FILE")
 	}
-	rec, err := scanFile(fs.Arg(0), artifact.Kind(*kind))
+	rec, err := scanFile(arg, artifact.Kind(*kind))
 	if err != nil {
 		return 1, err
 	}
@@ -472,11 +472,11 @@ func report(h string, args []string) error {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "print the full record as JSON")
 	sarif := fs.Bool("sarif", false, "print findings as SARIF 2.1.0")
-	fs.Parse(args)
-	if fs.NArg() != 1 {
+	arg, ok := parseOne(fs, args)
+	if !ok {
 		return errors.New("usage: landwaiter report DIGEST")
 	}
-	rec, err := (&ledger.Ledger{Dir: h}).Record(ledger.Normalize(fs.Arg(0)))
+	rec, err := (&ledger.Ledger{Dir: h}).Record(ledger.Normalize(arg))
 	if err != nil {
 		return err
 	}
@@ -487,4 +487,16 @@ func jsonOut(w io.Writer, v any) error {
 	e := json.NewEncoder(w)
 	e.SetIndent("", "  ")
 	return e.Encode(v)
+}
+
+// parseOne parses flags on either side of exactly one argument. The flag
+// package alone stops at the first argument.
+func parseOne(fs *flag.FlagSet, args []string) (string, bool) {
+	fs.Parse(args)
+	if fs.NArg() == 0 {
+		return "", false
+	}
+	arg := fs.Arg(0)
+	fs.Parse(fs.Args()[1:])
+	return arg, fs.NArg() == 0
 }
