@@ -1,0 +1,268 @@
+package analyze
+
+import (
+	"bytes"
+	"fmt"
+	"path"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/aryanbonigala/landwaiter/internal/artifact"
+)
+
+// Result is everything the static analysis concluded.
+type Result struct {
+	Findings []Finding `json:"findings"`
+	Coverage Coverage  `json:"coverage"`
+	// RunsOnInstall is true when installing the artifact executes its code.
+	RunsOnInstall bool `json:"runs_on_install"`
+	// Incomplete is true when the time budget ran out or a detector crashed.
+	Incomplete bool `json:"incomplete,omitempty"`
+}
+
+const detector = "landwaiter-static/" + Version
+
+// context is when a file's code would run. It decides severity.
+type context int
+
+const (
+	ctxInert   context = iota // docs, tests, examples
+	ctxImport                 // runs when the user uses the software
+	ctxInstall                // runs during installation or on opening the project
+)
+
+type analysis struct {
+	ref     artifact.Ref
+	c       *artifact.Contents
+	res     Result
+	files   map[string]*artifact.Entry
+	install map[string]string // path -> why it runs automatically
+}
+
+// Run inspects an opened artifact.
+func Run(ref artifact.Ref, c *artifact.Contents) Result {
+	a := &analysis{ref: ref, c: c, files: map[string]*artifact.Entry{}, install: map[string]string{}}
+	for i := range c.Entries {
+		a.files[c.Entries[i].Path] = &c.Entries[i]
+	}
+	a.structure()
+	a.surfaces()
+	a.scanAll()
+	a.res.RunsOnInstall = len(a.install) > 0
+	a.res.Coverage.Files, a.res.Coverage.Inspected = c.Files, c.Inspected
+	for _, g := range c.Gaps {
+		a.res.Coverage.Gaps = append(a.res.Coverage.Gaps, g.Code+": "+Clean(g.Path, 120))
+	}
+	return a.res
+}
+
+// scanAll analyses files in parallel. Results keep the artifact's file order so
+// that the same bytes always give the same report.
+func (a *analysis) scanAll() {
+	deadline := time.Now().Add(budget)
+	parts := make([]Result, len(a.c.Entries))
+	var next atomic.Int64
+	var late atomic.Bool
+	var wg sync.WaitGroup
+	for range min(4, runtime.NumCPU()) {
+		wg.Go(func() {
+			defer func() {
+				// A crash on hostile input is an incomplete analysis, not a pass.
+				if recover() != nil {
+					late.Store(true)
+				}
+			}()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(parts) {
+					return
+				}
+				if time.Now().After(deadline) {
+					late.Store(true)
+					return
+				}
+				one := &analysis{ref: a.ref, c: a.c, files: a.files, install: a.install}
+				one.file(&a.c.Entries[i])
+				parts[i] = one.res
+			}
+		})
+	}
+	wg.Wait()
+	a.res.Incomplete = late.Load()
+	for _, p := range parts {
+		a.res.Findings = append(a.res.Findings, p.Findings...)
+		a.res.Coverage.Binaries += p.Coverage.Binaries
+	}
+}
+
+func (a *analysis) add(f Finding) {
+	f.Detector = detector
+	if f.Basis == "" {
+		f.Basis = "inferred"
+	}
+	f.Path = Clean(f.Path, 200)
+	f.Excerpt = Clean(strings.TrimSpace(f.Excerpt), 200)
+	a.res.Findings = append(a.res.Findings, f)
+}
+
+func (a *analysis) structure() {
+	for _, p := range a.c.Problems {
+		sev := Critical
+		switch p.Code {
+		case "duplicate-member", "special-file":
+			sev = High
+		case "link-escape":
+			// Git stores links as data and checks them out as-is. Package
+			// managers refuse or skip them. Neither writes through the link.
+			sev = Medium
+		}
+		if strings.Contains(p.Path, "!/") {
+			// Installers and git leave nested archives closed.
+			sev = Medium
+		}
+		a.add(Finding{Rule: "archive." + p.Code, Title: p.Detail, Category: "archive-safety",
+			Severity: sev, Confidence: Structural, Basis: "observed", Path: p.Path})
+	}
+}
+
+var (
+	reInert  = regexp.MustCompile(`(?i)(?:^|/)(?:tests?|__tests__|spec|specs|e2e|fixtures?|testdata|examples?|docs?|benchmarks?|bench|samples?)/|(?:_test|\.test|\.spec)\.\w+$|(?:^|/)test_[^/]+\.py$`)
+	reDocExt = regexp.MustCompile(`(?i)\.(?:md|mdx|rst|txt|html?|css|svg|csv|po|map|lock|ya?ml|xml|json|jsonl|d\.[mc]?ts)$`)
+	// Files that agents load as instructions without being asked.
+	reAgentDoc = regexp.MustCompile(`(?i)(?:^|/)(?:CLAUDE(?:\.local)?\.md|AGENTS(?:\.override)?\.md|GEMINI\.md|SKILL\.md|\.cursorrules|\.windsurfrules|\.clinerules|copilot-instructions\.md)$|(?:^|/)\.(?:cursor/rules|claude/(?:commands|agents|skills|rules)|codex/skills|agents/skills|windsurf/rules)/.+\.mdc?$`)
+	reDoc      = regexp.MustCompile(`(?i)\.(?:md|mdx|rst|txt)$|(?:^|/)readme[^/]*$`)
+)
+
+func (a *analysis) contextOf(p string) context {
+	if _, ok := a.install[p]; ok {
+		return ctxInstall
+	}
+	rel := p
+	if a.ref.Kind == artifact.NPM || a.ref.Kind == artifact.PyPI || a.ref.Kind == artifact.Crate {
+		// Drop the wrapper directory ("package/", "name-1.0/").
+		if _, r, ok := strings.Cut(p, "/"); ok {
+			rel = r
+		}
+	}
+	if reDocExt.MatchString(rel) || reInert.MatchString(rel) {
+		return ctxInert
+	}
+	return ctxImport
+}
+
+func (a *analysis) file(e *artifact.Entry) {
+	if e.Binary {
+		if e.Exec {
+			a.res.Coverage.Binaries++
+		}
+		return
+	}
+	if e.Data == nil {
+		return
+	}
+	a.hiddenText(e)
+	ctx := a.contextOf(e.Path)
+	if reAgentDoc.MatchString(e.Path) {
+		a.instructions(e, true)
+	} else if reDoc.MatchString(e.Path) {
+		a.instructions(e, false)
+	}
+	if ctx == ctxInert {
+		return
+	}
+	caps, hits := scan(e.Data)
+	for _, r := range rules {
+		if r.when != 0 && !(ctx == ctxInstall && r.when&onInstall != 0 || ctx == ctxImport && r.when&onImport != 0) {
+			continue
+		}
+		if !caps.has(r.all) || (r.any != 0 && !caps.any(r.any)) {
+			continue
+		}
+		loc := hits[lowest(r.all|r.any&caps)]
+		sev := r.sev
+		if r.id == "beacon.install" && a.ref.Kind == artifact.File {
+			sev = Low // installers look at the machine they are installing on
+		}
+		if r.correlated && sev == Critical && !close(r, caps, hits) {
+			// Unrelated parts of a large bundle are weaker evidence.
+			sev = High
+		}
+		conf := Heuristic
+		if r.correlated {
+			conf = Correlated
+		}
+		a.add(Finding{Rule: r.id, Title: r.title, Category: r.category, Severity: sev, Confidence: conf,
+			Path: e.Path, Line: line(e.Data, loc.off), Excerpt: excerpt(e.Data, loc), Fix: r.fix})
+	}
+}
+
+// close reports whether the capabilities a rule combines occur near each other.
+func close(r rule, caps capability, hits map[capability]hit) bool {
+	const near = 16 << 10
+	lo, hi := -1, 0
+	need := r.all | lowest(r.any&caps)
+	for c, h := range hits {
+		if need&c == 0 {
+			continue
+		}
+		if lo < 0 || h.off < lo {
+			lo = h.off
+		}
+		hi = max(hi, h.off)
+	}
+	return hi-lo <= near
+}
+
+func lowest(c capability) capability { return c & -c }
+
+// budget bounds the time one artifact may take. Running out is a failed check.
+const budget = 120 * time.Second
+
+func line(b []byte, off int) int { return bytes.Count(b[:off], []byte("\n")) + 1 }
+
+func excerpt(b []byte, h hit) string {
+	end := min(h.end, h.off+200)
+	s := b[h.off:end]
+	if i := bytes.IndexByte(bytes.TrimLeft(s, "\n"), '\n'); i > 0 {
+		s = bytes.TrimLeft(s, "\n")[:i]
+	}
+	return string(s)
+}
+
+// hiddenText finds characters that make a file read differently to a person
+// than to a machine.
+func (a *analysis) hiddenText(e *artifact.Entry) {
+	if a.contextOf(e.Path) == ctxInert && !reDoc.MatchString(e.Path) {
+		return
+	}
+	var tags, bidi, first, firstBidi int
+	for i, r := range string(e.Data) {
+		switch {
+		case r >= 0xE0020 && r <= 0xE007F:
+			if tags++; tags == 1 {
+				first = i
+			}
+		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+			if bidi++; bidi == 1 {
+				firstBidi = i
+			}
+		}
+	}
+	// Flag emoji for subdivisions use at most six tag characters each.
+	if tags > 24 {
+		a.add(Finding{Rule: "hidden.unicode-tags", Title: "file contains invisible Unicode tag characters, a known way to hide instructions from people",
+			Category: "prompt-injection", Severity: Critical, Confidence: Structural, Basis: "observed",
+			Path: e.Path, Line: line(e.Data, first), Excerpt: fmt.Sprintf("%d invisible characters", tags)})
+	}
+	if bidi > 0 && !reDoc.MatchString(e.Path) {
+		a.add(Finding{Rule: "hidden.bidi", Title: "source code contains bidirectional control characters that can disguise its meaning",
+			Category: "obfuscation", Severity: Medium, Confidence: Structural, Basis: "observed",
+			Path: e.Path, Line: line(e.Data, firstBidi)})
+	}
+}
+
+func base(p string) string { return path.Base(p) }

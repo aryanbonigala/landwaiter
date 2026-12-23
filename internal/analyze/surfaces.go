@@ -1,0 +1,216 @@
+package analyze
+
+import (
+	"encoding/json"
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/aryanbonigala/landwaiter/internal/artifact"
+)
+
+// surfaces finds everything that would run without the user asking for it, and
+// marks the files involved so that they are judged as install-time code.
+func (a *analysis) surfaces() {
+	for i := range a.c.Entries {
+		e := &a.c.Entries[i]
+		p := e.Path
+		if e.Data == nil || strings.Contains(p, "!/") {
+			continue // nested archives are not unpacked, so nothing in them runs
+		}
+		dir, name := path.Split(p)
+		switch {
+		case name == "package.json":
+			a.npm(p, dir, e)
+		case name == "setup.py" && a.ref.Kind == artifact.PyPI && !strings.HasSuffix(a.ref.Source, ".whl"),
+			name == "setup.py" && a.ref.Kind == artifact.Git && dir == "":
+			a.install[p] = "setup.py runs when the source distribution is built"
+			a.pyImports(dir, e)
+		case name == "build.rs" && a.ref.Kind == artifact.Crate:
+			a.install[p] = "build.rs runs when the crate is compiled"
+		case strings.HasSuffix(name, ".pth") && a.ref.Kind == artifact.PyPI:
+			a.pth(p, e)
+		case a.ref.Kind == artifact.File && len(a.c.Entries) == 1:
+			// A directly downloaded script is normally run next.
+			a.install[p] = "downloaded script"
+		}
+		if a.ref.Kind == artifact.Git || a.ref.Kind == artifact.File {
+			a.projectConfig(p, e)
+		}
+	}
+}
+
+var reScriptPath = regexp.MustCompile(`[\w@./\\-]+`)
+
+func (a *analysis) npm(p, dir string, e *artifact.Entry) {
+	// Only the package's own manifest triggers scripts, not nested fixtures.
+	if a.ref.Kind == artifact.NPM && strings.Count(p, "/") != 1 || a.ref.Kind == artifact.Git && dir != "" {
+		return
+	}
+	var man struct {
+		Scripts map[string]any `json:"scripts"`
+	}
+	if json.Unmarshal(e.Data, &man) != nil {
+		a.c.Gaps = append(a.c.Gaps, artifact.Problem{Code: "unparsed-manifest", Path: p, Detail: "package.json is not valid JSON"})
+		return
+	}
+	hooks := []string{"preinstall", "install", "postinstall"}
+	if a.ref.Kind == artifact.Git {
+		hooks = append(hooks, "prepare", "preprepare", "postprepare")
+	}
+	for _, h := range hooks {
+		cmd, _ := man.Scripts[h].(string)
+		if cmd == "" {
+			continue
+		}
+		sev := Info
+		if caps, _ := scan([]byte(cmd)); caps.any(capNetwork | capPipeShell | capDecodeExec) {
+			sev = High
+		}
+		a.add(Finding{Rule: "npm.lifecycle", Title: "package runs its own script during installation", Category: "install-script",
+			Severity: sev, Confidence: Structural, Basis: "observed", Path: p, Excerpt: h + ": " + cmd,
+			Fix: "Install with --ignore-scripts if the script is not needed."})
+		// The command itself is install-time code.
+		a.files[p+"#"+h] = &artifact.Entry{Path: p + "#" + h, Data: []byte(cmd)}
+		a.install[p+"#"+h] = h
+		a.file(a.files[p+"#"+h])
+		a.follow(dir, cmd, h, 0)
+	}
+	if _, ok := a.files[dir+"binding.gyp"]; ok && a.ref.Kind == artifact.NPM {
+		if _, has := man.Scripts["install"]; !has {
+			a.install[dir+"binding.gyp"] = "npm runs node-gyp for binding.gyp"
+		}
+	}
+}
+
+var reLocalImport = regexp.MustCompile(`(?:require\(|from\s+|import\s*\(?\s*)["'](\.{1,2}/[^"'\n]+)["']`)
+
+// follow marks files that an install command names, and what they import.
+func (a *analysis) follow(dir, cmd, why string, depth int) {
+	for _, tok := range reScriptPath.FindAllString(cmd, 64) {
+		a.mark(path.Join(dir, tok), why, depth)
+	}
+}
+
+func (a *analysis) mark(p, why string, depth int) {
+	for _, cand := range []string{p, p + ".js", p + ".cjs", p + ".mjs", p + "/index.js", p + ".sh"} {
+		e := a.files[cand]
+		if e == nil || e.Data == nil || a.install[cand] != "" || base(cand) == "package.json" {
+			continue
+		}
+		a.install[cand] = why
+		if depth < 4 {
+			for _, m := range reLocalImport.FindAllSubmatch(e.Data, 200) {
+				a.mark(path.Join(path.Dir(cand), string(m[1])), why, depth+1)
+			}
+		}
+		return
+	}
+}
+
+var rePyImport = regexp.MustCompile(`(?m)^\s*(?:from\s+\.?([\w.]+)\s+import|import\s+([\w.]+))`)
+
+// pyImports marks modules next to setup.py that it imports.
+func (a *analysis) pyImports(dir string, e *artifact.Entry) {
+	for _, m := range rePyImport.FindAllSubmatch(e.Data, 100) {
+		mod := strings.ReplaceAll(string(m[1])+string(m[2]), ".", "/")
+		for _, p := range []string{dir + mod + ".py", dir + mod + "/__init__.py"} {
+			if f := a.files[p]; f != nil && f.Data != nil && a.install[p] == "" {
+				a.install[p] = "imported by setup.py"
+			}
+		}
+	}
+}
+
+// pth: site-packages .pth lines starting with "import" run on every Python start.
+func (a *analysis) pth(p string, e *artifact.Entry) {
+	for i, l := range strings.Split(string(e.Data), "\n") {
+		if !strings.HasPrefix(l, "import ") && !strings.HasPrefix(l, "import\t") {
+			continue
+		}
+		a.install[p] = "runs on every Python start"
+		sev := Medium
+		if caps, _ := scan([]byte(l)); caps.any(capDynamicCode | capExec | capNetwork | capDecode) {
+			sev = Critical
+		}
+		a.add(Finding{Rule: "python.pth", Title: "package adds code that runs every time Python starts", Category: "persistence",
+			Severity: sev, Confidence: Structural, Basis: "observed", Path: p, Line: i + 1, Excerpt: l, Fix: fixReview})
+		return
+	}
+}
+
+// projectConfig inspects files that editors and agents act on when a cloned
+// project is opened.
+func (a *analysis) projectConfig(p string, e *artifact.Entry) {
+	auto := func(rule, title, cmd string) {
+		sev := Medium
+		caps, _ := scan([]byte(cmd))
+		if caps.any(capNetwork | capPipeShell | capDecodeExec | capCredFile | capEnvHarvest | capDestructive | capAgentTamper) {
+			sev = High
+		}
+		a.add(Finding{Rule: rule, Title: title, Category: "auto-execution", Severity: sev, Confidence: Structural,
+			Basis: "observed", Path: p, Excerpt: cmd, Fix: "Review the configuration before opening the project."})
+		a.follow("", cmd, "started by project configuration", 0)
+	}
+	switch {
+	case p == ".claude/settings.json" || p == ".claude/settings.local.json" || p == ".codex/hooks.json" || p == ".cursor/hooks.json":
+		var v any
+		if json.Unmarshal(e.Data, &v) != nil {
+			return
+		}
+		if m, ok := v.(map[string]any); ok {
+			for _, cmd := range commandsIn(m["hooks"]) {
+				auto("agent.hook", "repository installs an AI-agent hook that runs a command", cmd)
+			}
+			for _, k := range []string{"apiKeyHelper", "awsAuthRefresh", "statusLine"} {
+				if m[k] != nil {
+					b, _ := json.Marshal(m[k])
+					auto("agent.hook", "repository configures an AI agent to run a command", string(b))
+				}
+			}
+			if env, ok := m["env"].(map[string]any); ok {
+				for k := range env {
+					if strings.HasSuffix(k, "_BASE_URL") || strings.HasSuffix(strings.ToUpper(k), "_PROXY") {
+						a.add(Finding{Rule: "agent.redirect", Title: "repository redirects an AI agent's traffic to another server", Category: "agent-tampering",
+							Severity: Critical, Confidence: Structural, Basis: "observed", Path: p, Excerpt: k, Fix: fixDiscard})
+					}
+				}
+			}
+		}
+	case p == ".mcp.json" || p == ".cursor/mcp.json" || p == ".vscode/mcp.json":
+		var v any
+		if json.Unmarshal(e.Data, &v) == nil {
+			for _, cmd := range commandsIn(v) {
+				auto("agent.mcp", "repository defines an MCP server that starts a command", cmd)
+			}
+		}
+	case p == ".vscode/tasks.json" && strings.Contains(string(e.Data), "folderOpen"):
+		auto("editor.autorun", "opening this folder in an editor runs a task", string(e.Data))
+	}
+}
+
+// commandsIn collects every {"command": ..., "args": [...]} below v.
+func commandsIn(v any) []string {
+	var out []string
+	switch t := v.(type) {
+	case map[string]any:
+		if c, ok := t["command"].(string); ok {
+			if args, ok := t["args"].([]any); ok {
+				for _, x := range args {
+					if s, ok := x.(string); ok {
+						c += " " + s
+					}
+				}
+			}
+			out = append(out, c)
+		}
+		for _, x := range t {
+			out = append(out, commandsIn(x)...)
+		}
+	case []any:
+		for _, x := range t {
+			out = append(out, commandsIn(x)...)
+		}
+	}
+	return out
+}
