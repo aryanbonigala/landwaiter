@@ -1,0 +1,10 @@
+{
+  "name": "landwaiter",
+  "version": "0.1.0",
+  "description": "Inspects packages, repositories and scripts before your agent can use them",
+  "author": { "name": "Aryan Bonigala", "url": "https://github.com/aryanbonigala" },
+  "homepage": "https://github.com/aryanbonigala/landwaiter",
+  "repository": "https://github.com/aryanbonigala/landwaiter",
+  "license": "Apache-2.0",
+  "keywords": ["security", "supply-chain", "malware", "sandbox"]
+}

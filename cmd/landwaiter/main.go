@@ -1,0 +1,490 @@
+// Command landwaiter inspects what AI agents download before they can use it.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/aryanbonigala/landwaiter/internal/artifact"
+	"github.com/aryanbonigala/landwaiter/internal/ca"
+	"github.com/aryanbonigala/landwaiter/internal/enforce"
+	"github.com/aryanbonigala/landwaiter/internal/gateway"
+	"github.com/aryanbonigala/landwaiter/internal/hook"
+	"github.com/aryanbonigala/landwaiter/internal/ledger"
+	"github.com/aryanbonigala/landwaiter/internal/policy"
+)
+
+var version = "dev"
+
+const usage = `landwaiter inspects what AI agents download before they can use it.
+
+Usage:
+  landwaiter start | stop | status      control the local gateway
+  landwaiter env                        print shell settings that use the gateway
+  landwaiter exec -- COMMAND...         run one command through the gateway
+  landwaiter run [flags] -- COMMAND...  run an agent in enforced mode (Docker)
+  landwaiter scan [--json|--sarif] FILE inspect a local archive or script offline
+  landwaiter log [-n N]                 show recent decisions
+  landwaiter report [--json|--sarif] DIGEST
+  landwaiter approve DIGEST [REASON]    permit exactly these bytes
+  landwaiter revoke DIGEST
+  landwaiter init codex [--write]       set up OpenAI Codex
+  landwaiter hook claude|codex          agent hook entry point
+  landwaiter version
+
+State and policy live in ~/.landwaiter (override with LANDWAITER_HOME).
+`
+
+func main() {
+	code, err := run(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "landwaiter:", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+func home() (string, error) {
+	if h := os.Getenv("LANDWAITER_HOME"); h != "" {
+		return filepath.Abs(h)
+	}
+	u, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(u, ".landwaiter"), nil
+}
+
+func defaultAddr() string {
+	if a := os.Getenv("LANDWAITER_ADDR"); a != "" {
+		return a
+	}
+	return "127.0.0.1:" + enforce.Port
+}
+
+func run(args []string) (int, error) {
+	if len(args) == 0 {
+		fmt.Print(usage)
+		return 2, nil
+	}
+	h, err := home()
+	if err != nil {
+		return 1, err
+	}
+	cmd, args := args[0], args[1:]
+	switch cmd {
+	case "serve":
+		return 0, serve(h, args)
+	case "start":
+		return 0, ensure(h)
+	case "stop":
+		return 0, stop(h)
+	case "status":
+		return status(h, args)
+	case "env":
+		s, err := exports(h, "")
+		fmt.Print(s)
+		return 0, err
+	case "exec":
+		return execCmd(h, args)
+	case "run":
+		return runCmd(h, args)
+	case "scan":
+		return scan(args)
+	case "log":
+		return 0, showLog(h, args)
+	case "report":
+		return 0, report(h, args)
+	case "approve", "revoke":
+		return 0, approve(h, cmd, args)
+	case "init":
+		return 0, initAgent(h, args)
+	case "hook":
+		return hookCmd(h, args)
+	case "version", "--version":
+		v := version
+		if bi, ok := debug.ReadBuildInfo(); ok && v == "dev" && bi.Main.Version != "" {
+			v = bi.Main.Version
+		}
+		fmt.Println("landwaiter", v)
+		return 0, nil
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return 0, nil
+	}
+	return 2, fmt.Errorf("unknown command %q; see landwaiter help", cmd)
+}
+
+func policyPath(h string) string { return filepath.Join(h, "policy.json") }
+
+func serve(h string, args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	addr := fs.String("addr", defaultAddr(), "listen address")
+	enforced := fs.Bool("enforced", false, "deny all egress that is not inspected or allowed by policy")
+	fs.Parse(args)
+
+	pol, err := policy.Load(policyPath(h))
+	if err != nil {
+		return err
+	}
+	led, err := ledger.Open(h)
+	if err != nil {
+		return err
+	}
+	authority, err := ca.Load(filepath.Join(h, "ca"))
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	if !*enforced {
+		if err := os.WriteFile(filepath.Join(h, "gateway.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	lg := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
+	lg.Printf("gateway listening on %s (enforced=%v)", l.Addr(), *enforced)
+	return gateway.New(authority, led, pol, *enforced, lg).Serve(ctx, l)
+}
+
+// healthy asks the gateway for its reserved page.
+func healthy(addr string) bool {
+	c := http.Client{Timeout: time.Second, Transport: &http.Transport{
+		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: addr}), DisableKeepAlives: true}}
+	resp, err := c.Get("http://" + gateway.HealthHost + "/")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+	return string(b) == "landwaiter ok\n"
+}
+
+func ensure(h string) error {
+	addr := defaultAddr()
+	if healthy(addr) {
+		return nil
+	}
+	if err := os.MkdirAll(h, 0o700); err != nil {
+		return err
+	}
+	if _, err := policy.Load(policyPath(h)); err != nil {
+		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	logf, err := os.OpenFile(filepath.Join(h, "gateway.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	c := exec.Command(self, "serve", "--addr", addr)
+	c.Dir, c.Stdout, c.Stderr = h, logf, logf
+	c.Env = append(os.Environ(), "LANDWAITER_HOME="+h)
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	go c.Wait()
+	for range 100 {
+		if healthy(addr) {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("gateway did not start on %s; see %s", addr, logf.Name())
+}
+
+func stop(h string) error {
+	if !healthy(defaultAddr()) {
+		return errors.New("gateway is not running")
+	}
+	b, err := os.ReadFile(filepath.Join(h, "gateway.pid"))
+	if err != nil {
+		return err
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		return err
+	}
+	return syscall.Kill(pid, syscall.SIGTERM)
+}
+
+func status(h string, args []string) (int, error) {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	quiet := fs.Bool("quiet", false, "only set the exit code")
+	addr := fs.String("addr", defaultAddr(), "gateway address")
+	fs.Parse(args)
+	ok := healthy(*addr)
+	if !*quiet {
+		state := "not running"
+		if ok {
+			state = "running"
+		}
+		fmt.Printf("gateway  %s (%s)\nstate    %s\n", state, *addr, h)
+		if _, err := policy.Load(policyPath(h)); err != nil {
+			return 1, err
+		}
+	}
+	if !ok {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+// proxyEnv is every setting that makes common tools use the gateway. Separate
+// caches keep files fetched before landwaiter from being reused unseen.
+func proxyEnv(proxy, caDir, cacheDir string) []string {
+	bundle, own := caDir+"/ca-bundle.pem", caDir+"/ca.pem"
+	return []string{
+		"HTTPS_PROXY=" + proxy, "https_proxy=" + proxy, "HTTP_PROXY=" + proxy, "http_proxy=" + proxy,
+		"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1",
+		"YARN_HTTPS_PROXY=" + proxy, "YARN_HTTP_PROXY=" + proxy, "YARN_HTTPS_CA_FILE_PATH=" + bundle,
+		"NODE_EXTRA_CA_CERTS=" + own,
+		"SSL_CERT_FILE=" + bundle, "REQUESTS_CA_BUNDLE=" + bundle, "PIP_CERT=" + bundle, "CURL_CA_BUNDLE=" + bundle,
+		"GIT_SSL_CAINFO=" + bundle, "CARGO_HTTP_CAINFO=" + bundle,
+		"npm_config_cache=" + cacheDir + "/npm", "PIP_CACHE_DIR=" + cacheDir + "/pip", "UV_CACHE_DIR=" + cacheDir + "/uv",
+	}
+}
+
+func localEnv(h, session string) ([]string, error) {
+	if _, err := ca.Load(filepath.Join(h, "ca")); err != nil {
+		return nil, err
+	}
+	if session != "" {
+		session += ":x@" // git prompts if the password is missing
+	}
+	return proxyEnv("http://"+session+defaultAddr(), filepath.Join(h, "ca"), filepath.Join(h, "cache")), nil
+}
+
+func exports(h, session string) (string, error) {
+	env, err := localEnv(h, session)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		fmt.Fprintf(&b, "export %s='%s'\n", k, strings.ReplaceAll(v, "'", `'\''`))
+	}
+	return b.String(), nil
+}
+
+func afterDashes(args []string) []string {
+	if len(args) > 0 && args[0] == "--" {
+		return args[1:]
+	}
+	return args
+}
+
+func execCmd(h string, args []string) (int, error) {
+	args = afterDashes(args)
+	if len(args) == 0 {
+		return 2, errors.New("usage: landwaiter exec -- COMMAND")
+	}
+	if err := ensure(h); err != nil {
+		return 1, err
+	}
+	id := fmt.Sprintf("exec-%d-%d", os.Getpid(), time.Now().UnixNano())
+	env, err := localEnv(h, id)
+	if err != nil {
+		return 1, err
+	}
+	start := time.Now()
+	c := exec.Command(args[0], args[1:]...)
+	c.Env = append(os.Environ(), env...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err = c.Run()
+	if events, eerr := (&ledger.Ledger{Dir: h}).Events(start); eerr == nil {
+		if s := hook.Summarize(ledger.ForSession(events, id)); s != "" {
+			fmt.Fprintln(os.Stderr, "\n"+s)
+		}
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), nil
+	}
+	return 0, err
+}
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(s string) error { *l = append(*l, s); return nil }
+
+func runCmd(h string, args []string) (int, error) {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	o := enforce.Options{Home: h}
+	var env list
+	fs.StringVar(&o.Image, "image", "node:24-bookworm", "container image that holds the agent")
+	fs.StringVar(&o.Gateway, "gateway-image", "ghcr.io/aryanbonigala/landwaiter:"+version, "gateway image")
+	fs.StringVar(&o.Workspace, "workspace", ".", "directory the agent may change")
+	fs.StringVar(&o.Runtime, "runtime", "", "OCI runtime, such as runsc for gVisor")
+	fs.StringVar(&o.Memory, "memory", "4g", "memory limit")
+	fs.IntVar(&o.Pids, "pids", 512, "process limit")
+	fs.BoolVar(&o.TTY, "tty", isTerminal(os.Stdin), "allocate a terminal")
+	fs.Var(&env, "env", "environment variable to give the agent (repeatable)")
+	fs.Parse(args)
+	o.Env, o.Command = env, fs.Args()
+	if _, err := policy.Load(policyPath(h)); err != nil {
+		return 1, err
+	}
+	if _, err := ledger.Open(h); err != nil {
+		return 1, err
+	}
+	if _, err := ca.Load(filepath.Join(h, "ca")); err != nil {
+		return 1, err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return enforce.Run(ctx, o, proxyEnv)
+}
+
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0 && f.Name() != os.DevNull
+}
+
+func hookCmd(h string, args []string) (int, error) {
+	if len(args) != 1 || args[0] != "claude" && args[0] != "codex" {
+		return 2, errors.New("usage: landwaiter hook claude|codex")
+	}
+	err := hook.Run(hook.Agent(args[0]), hook.Host{
+		Home:    h,
+		Exports: func(id string) (string, error) { return exports(h, id) },
+		Ensure:  func() error { return ensure(h) },
+		Policy:  func() (policy.Policy, error) { return policy.Load(policyPath(h)) },
+	}, os.Stdin, os.Stdout)
+	if err != nil {
+		// Exit 2 is the only status both agents treat as "do not proceed".
+		return 2, err
+	}
+	return 0, nil
+}
+
+func approve(h, cmd string, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: landwaiter %s DIGEST", cmd)
+	}
+	args[0] = ledger.Normalize(args[0])
+	led, err := ledger.Open(h)
+	if err != nil {
+		return err
+	}
+	if cmd == "revoke" {
+		ok, err := led.Revoke(args[0])
+		if err == nil && !ok {
+			err = errors.New("there was no approval for that digest")
+		}
+		return err
+	}
+	rec, err := led.Record(args[0])
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("no investigation is recorded for that digest")
+	}
+	if err != nil {
+		return err
+	}
+	if rec.Evidence.Intel != nil && len(rec.Evidence.Intel.Malicious) > 0 {
+		return errors.New("this is a known malicious package and cannot be approved")
+	}
+	if err := led.Approve(args[0], strings.Join(args[1:], " ")); err != nil {
+		return err
+	}
+	fmt.Printf("Approved %s for exactly these bytes: %s\n", rec.Evidence.Ref.Label(), args[0])
+	return nil
+}
+
+func scan(args []string) (int, error) {
+	fs := flag.NewFlagSet("scan", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "print the full record as JSON")
+	sarif := fs.Bool("sarif", false, "print findings as SARIF 2.1.0")
+	kind := fs.String("kind", "", "npm, pypi, crates.io or file (guessed from the name)")
+	fs.Parse(args)
+	if fs.NArg() != 1 {
+		return 2, errors.New("usage: landwaiter scan FILE")
+	}
+	rec, err := scanFile(fs.Arg(0), artifact.Kind(*kind))
+	if err != nil {
+		return 1, err
+	}
+	if err := printRecord(os.Stdout, rec, *asJSON, *sarif); err != nil {
+		return 1, err
+	}
+	if rec.Decision.Verdict != policy.Approved {
+		return 3, nil
+	}
+	return 0, nil
+}
+
+func showLog(h string, args []string) error {
+	fs := flag.NewFlagSet("log", flag.ExitOnError)
+	n := fs.Int("n", 20, "number of events")
+	fs.Parse(args)
+	events, err := (&ledger.Ledger{Dir: h}).Events(time.Time{})
+	if err != nil {
+		return err
+	}
+	for _, e := range events[max(0, len(events)-*n):] {
+		v := string(e.Verdict)
+		if v == "" {
+			v = strings.ToUpper(e.Type)
+		}
+		fmt.Printf("%s  %-15s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), v, clean(e.Label))
+		if e.Verdict != policy.Approved && e.Type != "tunnel" {
+			for _, r := range e.Reasons {
+				fmt.Printf("%23s- %s\n", "", r)
+			}
+			if e.Digest != "" {
+				fmt.Printf("%23s  %s\n", "", e.Digest)
+			}
+		}
+	}
+	return nil
+}
+
+func report(h string, args []string) error {
+	fs := flag.NewFlagSet("report", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "print the full record as JSON")
+	sarif := fs.Bool("sarif", false, "print findings as SARIF 2.1.0")
+	fs.Parse(args)
+	if fs.NArg() != 1 {
+		return errors.New("usage: landwaiter report DIGEST")
+	}
+	rec, err := (&ledger.Ledger{Dir: h}).Record(ledger.Normalize(fs.Arg(0)))
+	if err != nil {
+		return err
+	}
+	return printRecord(os.Stdout, rec, *asJSON, *sarif)
+}
+
+func jsonOut(w io.Writer, v any) error {
+	e := json.NewEncoder(w)
+	e.SetIndent("", "  ")
+	return e.Encode(v)
+}

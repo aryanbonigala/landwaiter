@@ -1,0 +1,8 @@
+{
+  "name": "landwaiter",
+  "owner": { "name": "Aryan Bonigala", "url": "https://github.com/aryanbonigala" },
+  "description": "Inspects what AI agents download before they can use it",
+  "plugins": [
+    { "name": "landwaiter", "source": "./plugin", "description": "Routes package installs, git clones and downloads through a local inspecting gateway" }
+  ]
+}

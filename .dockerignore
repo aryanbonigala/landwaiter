@@ -1,0 +1,3 @@
+*
+!dist/landwaiter-linux-*
+!test/enforced/

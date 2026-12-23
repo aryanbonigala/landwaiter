@@ -1,0 +1,17 @@
+{
+  "description": "Start the landwaiter gateway, refuse attempts to go around it, and explain its decisions",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hook.sh\"", "timeout": 30 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hook.sh\"", "timeout": 30, "onFailure": "block" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hook.sh\"", "timeout": 15 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hook.sh\"", "timeout": 15 }] }
+    ]
+  }
+}
