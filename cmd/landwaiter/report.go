@@ -68,19 +68,19 @@ func printRecord(w io.Writer, r *ledger.Record, asJSON, sarif bool) error {
 	ev := r.Evidence
 	fmt.Fprintf(w, "%s  %s\n", r.Decision.Verdict, clean(ev.Ref.Label()))
 	for _, s := range r.Decision.Reasons {
-		fmt.Fprintf(w, "  - %s\n", s)
+		fmt.Fprintf(w, "  - %s\n", clean(s))
 	}
 	fmt.Fprintf(w, "\nSource    %s\nDigest    %s\nSize      %d bytes\n", clean(ev.Ref.Source), ev.Ref.Digest, ev.Ref.Size)
 	c := ev.Static.Coverage
 	fmt.Fprintf(w, "Coverage  %d of %d files inspected, %d native binaries not analysed\n", c.Inspected, c.Files, c.Binaries)
 	for _, g := range c.Gaps[:min(len(c.Gaps), 5)] {
-		fmt.Fprintf(w, "          gap: %s\n", g)
+		fmt.Fprintf(w, "          gap: %s\n", clean(g))
 	}
 	switch {
 	case ev.Intel == nil:
 		fmt.Fprintln(w, "Intel     not checked")
 	case len(ev.Intel.Malicious) > 0:
-		fmt.Fprintf(w, "Intel     MALICIOUS: %s (%s)\n", strings.Join(ev.Intel.Malicious, ", "), ev.Intel.Source)
+		fmt.Fprintf(w, "Intel     MALICIOUS: %s (%s)\n", clean(strings.Join(ev.Intel.Malicious, ", ")), ev.Intel.Source)
 	default:
 		fmt.Fprintf(w, "Intel     no malware report, %d known vulnerabilities (%s)\n", len(ev.Intel.Advisory), ev.Intel.Source)
 	}
@@ -99,13 +99,13 @@ func printRecord(w io.Writer, r *ledger.Record, asJSON, sarif bool) error {
 		}
 		fmt.Fprintf(w, "\n  %-8s %s\n           %s, %s, %s\n", strings.ToUpper(f.Severity.String()), f.Title, f.Rule, f.Confidence, f.Basis)
 		if f.Path != "" {
-			fmt.Fprintf(w, "           %s:%d\n", f.Path, f.Line)
+			fmt.Fprintf(w, "           %s:%d\n", clean(f.Path), f.Line)
 		}
 		if f.Excerpt != "" {
-			fmt.Fprintf(w, "           > %s\n", f.Excerpt)
+			fmt.Fprintf(w, "           > %s\n", clean(f.Excerpt))
 		}
 		if f.Fix != "" {
-			fmt.Fprintf(w, "           Fix: %s\n", f.Fix)
+			fmt.Fprintf(w, "           Fix: %s\n", clean(f.Fix))
 		}
 	}
 	fmt.Fprintf(w, "\nNot performed: %s\n", strings.Join(ev.Skipped, ", "))

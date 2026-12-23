@@ -1,0 +1,33 @@
+# Integrations
+
+What each integration does, and what has actually been tried. Last checked 23 December 2026.
+
+| | Level | Shell traffic goes through the gateway | Bypass attempts refused | Agent told the reason | Tested |
+|---|---|---|---|---|---|
+| Claude Code plugin | Managed | yes, set at session start | yes | yes | End to end with 2.1.357 on macOS, loaded with `--plugin-dir`. Installing from the marketplace works; a session with that copy has not been tried |
+| Codex | Managed | yes, from `config.toml` | yes, once you trust the hooks | yes, once you trust the hooks | An install in a live 0.172.0 session on macOS went through the gateway, with the settings given on the command line. **The files that `init codex --write` creates were only checked for valid syntax, and the hooks have not run in a live session** |
+| `landwaiter exec` | Managed | yes | no | prints it | End to end |
+| `landwaiter run` | Enforced | only route out | not needed | in the tool's output | End to end with Docker on macOS and Linux CI |
+| Cursor, Gemini CLI, OpenCode, others | none yet | with `eval "$(landwaiter env)"` before starting them | no | no | Not tested |
+
+## Clients
+
+Tried through the gateway with real registries: npm, pip, uv, git, curl. The settings also cover yarn, pnpm, bun, cargo, wget, poetry and pipx, which have **not** been tested.
+
+## Known gaps in managed mode
+
+- **Go programs on macOS** (`go get`, `gh`, `terraform`) ignore the certificate setting. The gateway passes them through uninspected and logs the host. `gh release download` is refused with advice to use curl.
+- **Git over SSH** is refused for repositories you have not listed as trusted.
+- **Homebrew, Docker, apt and similar** are not inspected. The agent is told.
+- **Claude Code's own sandbox** uses its own proxy. Using both together has not been tested.
+- **Existing files**: package-manager caches from before are not reused, but a pnpm store is.
+- `sudo` drops the settings, so `sudo npm install` is refused.
+
+## Facts about hooks worth knowing
+
+Found by testing or in the vendors' documentation:
+
+- Claude Code runs a command whose hook says `ask` without asking, in `bypassPermissions` mode (tested).
+- A Claude Code hook that times out lets the command run, unless it sets `"onFailure": "block"`. The plugin sets it (tested).
+- `deny` holds in `bypassPermissions` mode (tested).
+- Codex ignores `ask` and continues (documented). It calls hooks "a useful guardrail, not a complete enforcement boundary".
