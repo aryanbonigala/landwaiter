@@ -68,6 +68,9 @@ check() {
 }
 
 check npm npm:is-odd@3.0.1 'npm install is-odd@3.0.1'
+# The registry lists an install script that this package does not have. npm must
+# not see it: it would run, and fail.
+check "npm metadata" npm:fsevents@2.3.3 'npm install --force fsevents@2.3.3'
 check pnpm npm:is-odd@3.0.1 'pnpm add is-odd@3.0.1'
 check yarn npm:is-odd@3.0.1 'yarn add is-odd@3.0.1'
 check "corepack yarn 4" npm:is-odd@3.0.1 'touch yarn.lock && corepack yarn@4.9.2 add is-odd@3.0.1'

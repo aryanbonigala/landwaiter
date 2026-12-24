@@ -52,6 +52,7 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Persistence, destruction, credential access, exfiltration | Detects as capabilities of code. Enforced mode also limits the effect |
 | Malicious dependencies, build dependencies, runtime downloads | Each is inspected as it is downloaded |
 | Substituted artifacts, changing servers | Prevented (R2) |
+| Install scripts that only the npm registry lists, not the package | Prevented for inspected registries. A private registry must be in `inspect_hosts` |
 | Hostile archives | Detects traversal, links, duplicates, bombs |
 | Agent hooks, MCP definitions, traffic redirection in repositories | Detects |
 | Hidden text, known injection phrases | Detects; paraphrases pass |

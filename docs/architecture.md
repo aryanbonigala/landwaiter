@@ -62,6 +62,8 @@ The risk: anyone who can read `ca-key.pem` could impersonate websites to those p
 
 Requests to inspected hosts, including any credentials in their headers, pass through the gateway's memory. They are not logged. Stored URLs have their query strings removed.
 
+npm package metadata is changed on the way. npm runs install scripts that the registry lists there, even if the package itself has none, so the gateway removes them. npm then uses the scripts in the package, which has been inspected.
+
 Hosts that are not known for downloads are tunnelled without decryption, except when the client is `curl`, `wget` or `git`. Go programs on macOS are always tunnelled, because they ignore the certificate setting.
 
 ## Trusted computing base

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -146,7 +147,13 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 			return
 		}
 	}
-	if stream || !isArtifact(name, r.URL.Path, ct, head) {
+	inspect := !stream && isArtifact(name, r.URL.Path, ct, head)
+	// A JSON object is metadata, whatever type the registry claims.
+	if isNpmMetadata(name, r) && (!inspect || bytes.HasPrefix(bytes.TrimSpace(head), []byte("{"))) {
+		g.npmMetadata(w, r, name, resp, body)
+		return
+	}
+	if !inspect {
 		copyHeader(w, resp)
 		w.WriteHeader(resp.StatusCode)
 		flushCopy(w, body)
