@@ -1,0 +1,19 @@
+name: Feature
+description: Propose a change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: What problem does it solve?, description: Describe the situation you were in, before the solution. }
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes: { label: What would you change? }
+    validations: { required: true }
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - { label: "I read the [roadmap](https://github.com/aryanbonigala/landwaiter/blob/main/docs/roadmap.md) and searched the existing issues.", required: true }
+        - { label: I would like to work on this myself. }

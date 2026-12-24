@@ -29,3 +29,9 @@
 Restart with `landwaiter stop && landwaiter start` after a change.
 
 `LANDWAITER_HOME` moves the state directory. `LANDWAITER_ADDR` changes the address (default `127.0.0.1:47615`).
+
+## The daily recheck
+
+In managed mode the running gateway looks up, in OSV, each package this machine has already been given: shortly after start if the last complete recheck is more than 24 hours old, then every 24 hours. You can also run `landwaiter recheck` yourself.
+
+It reports any that are now known malware, with the date they were approved, the digest and the advisory. It knows what was downloaded, not where it is installed. Git repositories, URLs and ordinary files are not looked up. A lookup that fails is listed as not checked. A run in which some lookups failed is retried after an hour and is not treated as complete. The command exits with 1 if it finds malware and 2 if it could not check everything. Newly found malware is logged, and the next agent session is told. Set `recheck` to `false` in the policy to turn the automatic lookup off. Enforced mode does not run it.

@@ -286,7 +286,42 @@ func localEnv(h, session string) ([]string, error) {
 	if session != "" {
 		session += ":x@" // git prompts if the password is missing
 	}
-	return proxyEnv("http://"+session+defaultAddr(), filepath.Join(h, "ca"), filepath.Join(h, "cache")), nil
+	env := proxyEnv("http://"+session+defaultAddr(), filepath.Join(h, "ca"), filepath.Join(h, "cache"))
+	if session != "" {
+		env = append(env, noProxyLogin(os.Getenv("GIT_CONFIG_COUNT"))...)
+	}
+	return append(env, wgetEnv(h)...), nil
+}
+
+// wgetEnv points wget at the certificates through a settings file, because the
+// GnuTLS build that recent Debian and Ubuntu ship ignores SSL_CERT_FILE. The file
+// replaces the user's own, so it is not used if there is one.
+func wgetEnv(h string) []string {
+	if os.Getenv("WGETRC") != "" {
+		return nil
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if _, err := os.Stat(filepath.Join(home, ".wgetrc")); err == nil {
+			return nil
+		}
+	}
+	rc := filepath.Join(h, "ca", "wgetrc")
+	if err := os.WriteFile(rc, []byte("ca_certificate = "+filepath.Join(h, "ca", "ca-bundle.pem")+"\n"), 0o644); err != nil {
+		return nil // wget then refuses the gateway's certificate, which is safe
+	}
+	return []string{"WGETRC=" + rc}
+}
+
+// noProxyLogin stops git from saving the session label in the proxy address as
+// a login, which on macOS puts it in the user's keychain. It is added to any
+// settings already passed to git this way.
+func noProxyLogin(count string) []string {
+	n, _ := strconv.Atoi(count)
+	n = max(n, 0)
+	return []string{
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=credential.http://%s.helper", n, defaultAddr()), fmt.Sprintf("GIT_CONFIG_VALUE_%d=", n),
+		fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1),
+	}
 }
 
 func exports(h, session string) (string, error) {
