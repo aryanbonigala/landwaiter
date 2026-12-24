@@ -57,6 +57,8 @@ The first version of `observe` had no stand-in network and exposed 1 of 82 sampl
 
 **Setup:** malware was executed only in a disposable virtual machine, made with Lima, without shared folders and with a firewall that kept it from the host and the local network. The machine was deleted afterwards. The script refuses to start without a marker file. Do not run it anywhere you care about.
 
+I repeated both static runs on 24 December, after fixing how the benchmark rebuilt some Python wheels. One of the 500 verdicts changed, in the tuning half, so the figures above stand.
+
 ## How to read this
 
 - **The static figures are the ones to use for unreported malware**, and even they are probably optimistic: attackers who know these rules can avoid them, and nobody has tried yet.

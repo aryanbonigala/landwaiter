@@ -5,7 +5,7 @@ What each integration does, and what has actually been tried. Last checked 23 De
 | | Level | Shell traffic goes through the gateway | Bypass attempts refused | Agent told the reason | Tested |
 |---|---|---|---|---|---|
 | Claude Code plugin | Managed | yes, set at session start | yes | yes | End to end with 2.1.357 on macOS, loaded with `--plugin-dir`. Installing from the marketplace works; a session with that copy has not been tried |
-| Codex | Managed | yes, from `config.toml` | yes, once you trust the hooks | yes, once you trust the hooks | An install in a live 0.172.0 session on macOS went through the gateway, with the settings given on the command line. **The files that `init codex --write` creates were only checked for valid syntax, and the hooks have not run in a live session** |
+| Codex | Managed | yes, from `config.toml` | yes, once you trust the hooks | yes, once you trust the hooks | Live 0.172.0 sessions on macOS, with the hooks in a project's `.codex/hooks.json` and the environment given on the command line. With trusted hooks, an install was inspected, a harmful script was refused with the reason, and a command that skipped the proxy was denied. Without trust, the script was still refused but without a reason, and the command that skipped the proxy **got through**. The user-level files that `init codex --write` creates were only checked for valid syntax |
 | `landwaiter exec` | Managed | yes | no | prints it | End to end |
 | `landwaiter run` | Enforced | only route out | not needed | in the tool's output | End to end with Docker on macOS and Linux CI |
 | Cursor, Gemini CLI, OpenCode, others | none yet | with `eval "$(landwaiter env)"` before starting them | no | no | Not tested |

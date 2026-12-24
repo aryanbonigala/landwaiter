@@ -2,6 +2,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A rehearsal: builds everything, publishes nothing.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -26,8 +28,11 @@ jobs:
           done
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with: { path: ., format: cyclonedx-json, output-file: dist/landwaiter.cdx.json, upload-artifact: false, upload-release-assets: false }
-      - run: cd dist && sha256sum * > checksums.txt
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - run: dist/landwaiter-linux-amd64 version
+      - run: cd dist && sha256sum * > checksums.txt && cat checksums.txt
+      - if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-path: "dist/*" }
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --draft
+      - if: github.ref_type == 'tag'
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --draft
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
