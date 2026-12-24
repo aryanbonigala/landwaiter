@@ -9,9 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/aryanbonigala/landwaiter/internal/artifact"
 	"github.com/aryanbonigala/landwaiter/internal/ca"
@@ -26,9 +26,9 @@ func observeCmd(h string, args []string) (int, error) {
 	o := observe.Options{Home: h, Log: os.Stderr, EnvFor: proxyEnv}
 	asJSON := fs.Bool("json", false, "print the result as JSON")
 	kind := fs.String("kind", "", "npm, wheel, sdist or script (guessed from the name)")
-	fs.StringVar(&o.Gateway, "gateway-image", "landwaiter-gateway", "gateway image, built as described in docs/enforced.md")
+	fs.StringVar(&o.Gateway, "gateway-image", gatewayImage, "gateway image, built as described in docs/enforced.md")
 	fs.StringVar(&o.Runtime, "runtime", "", "OCI runtime, such as runsc for gVisor")
-	fs.DurationVar(&o.Step, "limit", 45*time.Second, "time limit for each step")
+	fs.DurationVar(&o.Step, "limit", observeStep, "time limit for each step")
 	arg, ok := parseOne(fs, args)
 	if !ok {
 		return 2, errors.New("usage: landwaiter observe DIGEST|FILE")
@@ -43,29 +43,14 @@ func observeCmd(h string, args []string) (int, error) {
 	o.File, o.Name = arg, filepath.Base(arg)
 	label := o.Name
 	if d := ledger.Normalize(arg); ledger.ValidDigest(d) {
-		if strings.HasPrefix(d, "git:") {
-			return 1, errors.New("git repositories cannot be observed yet")
+		if label, err = observeTarget(led, d, &o); err != nil {
+			return 1, err
 		}
-		rec, err := led.Record(d)
-		if err != nil {
-			return 1, fmt.Errorf("no investigation is recorded for that digest: %w", err)
-		}
-		ref := rec.Evidence.Ref
-		o.Digest, label = d, ref.Label()
-		o.File = filepath.Join(h, "quarantine", strings.TrimPrefix(d, "sha256:"))
-		src, _, _ := strings.Cut(ref.Source, "?")
-		o.Name = src[strings.LastIndex(src, "/")+1:]
-		if ref.Kind == artifact.NPM {
-			o.Kind = observe.NPM
-		}
-		if _, err := os.Stat(o.File); err != nil {
-			return 1, errors.New("only refused files are kept; download this one yourself and pass the file")
-		}
+	} else {
+		o.Kind = observe.GuessKind(o.Name)
 	}
 	if *kind != "" {
 		o.Kind = observe.Kind(*kind)
-	} else if o.Kind == "" {
-		o.Kind = observe.GuessKind(o.Name)
 	}
 	if o.Kind == "" {
 		return 2, errors.New("cannot tell what this is; use --kind npm, wheel, sdist or script")
@@ -76,11 +61,10 @@ func observeCmd(h string, args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	ev := ledger.Event{Type: "observe", Label: label, Digest: r.Digest}
-	for _, f := range r.Findings {
-		ev.Reasons = append(ev.Reasons, f.Title)
+	if err := saveObservation(h, r); err != nil {
+		return 1, err
 	}
-	if err := led.Log(ev); err != nil {
+	if err := led.Log(observationEvent(r, label)); err != nil {
 		return 1, err
 	}
 	if *asJSON {
@@ -96,6 +80,44 @@ func observeCmd(h string, args []string) (int, error) {
 	}
 	return 0, err
 }
+
+const gatewayImage = "landwaiter-gateway"
+
+// observeTarget fills in o for a refused download that is still kept.
+func observeTarget(led *ledger.Ledger, d string, o *observe.Options) (string, error) {
+	if strings.HasPrefix(d, "git:") {
+		return "", errors.New("git repositories cannot be observed yet")
+	}
+	rec, err := led.Record(d)
+	if err != nil {
+		return "", fmt.Errorf("no investigation is recorded for that digest: %w", err)
+	}
+	ref := rec.Evidence.Ref
+	o.Digest = d
+	o.File = filepath.Join(led.Dir, "quarantine", strings.TrimPrefix(d, "sha256:"))
+	src, _, _ := strings.Cut(ref.Source, "?")
+	o.Name = src[strings.LastIndex(src, "/")+1:]
+	f, err := os.Open(o.File)
+	if err != nil {
+		return "", errors.New("only refused files are kept; download this one yourself and pass the file")
+	}
+	defer f.Close()
+	o.Kind = observe.GuessKind(o.Name)
+	if ref.Kind == artifact.NPM {
+		o.Kind = observe.NPM
+	}
+	if o.Kind == "" {
+		// Install scripts often have no extension: https://example.com/install
+		head := make([]byte, 64)
+		n, _ := io.ReadFull(f, head)
+		if reShell.Match(head[:n]) {
+			o.Kind = observe.Script
+		}
+	}
+	return ref.Label(), nil
+}
+
+var reShell = regexp.MustCompile(`^#! ?/(?:usr/)?bin/(?:env )?(?:ba|da)?sh\b`)
 
 func printObservation(w io.Writer, r *observe.Report) {
 	word := "NOTHING SUSPICIOUS SEEN"
@@ -119,5 +141,5 @@ func printObservation(w io.Writer, r *observe.Report) {
 	for _, c := range r.Caveats {
 		fmt.Fprintf(w, "Note: %s.\n", c)
 	}
-	fmt.Fprintln(w, "It ran once, without network, in a container. Software can detect that and behave. This does not approve anything.")
+	fmt.Fprintln(w, "It ran once, in a container with a stand-in for the internet. Software can detect that and behave. This does not approve anything.")
 }

@@ -110,7 +110,7 @@ SUSPICIOUS  suspicious.sh
            > ~/.bashrc
 ```
 
-A quiet run never approves anything. [How it works, and how malware can fool it](docs/observe.md)
+A quiet run never approves anything. You can also have this done [automatically](docs/observe.md#running-it-automatically) for everything that needs review. [How it works, and how malware can fool it](docs/observe.md)
 
 **When something turns out to be malware later**, landwaiter tells you and your next agent session. It looks up what it has already let through once a day. [Details](docs/configuration.md#the-daily-recheck)
 
@@ -142,7 +142,7 @@ The static-rule rows matter most, because they estimate how it does against malw
 
 ## What it does not do
 
-- It does not watch behaviour unless you ask it to with `landwaiter observe`. Malware that hides well enough passes.
+- It does not watch behaviour unless you use `landwaiter observe` or turn on automatic runs. Malware that hides well enough passes.
 - It does not analyse compiled programs. A directly downloaded binary needs your review. Binaries inside packages are counted in the report, not inspected.
 - It does not verify signatures or provenance, or detect typosquatting.
 - In managed mode it does not see: web pages the agent reads with its own fetch tool, MCP servers' own traffic, git over SSH, Homebrew, Docker images, and Go programs on macOS (including `go get` and `gh`).

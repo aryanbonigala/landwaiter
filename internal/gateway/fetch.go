@@ -165,6 +165,9 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	defer func() {
 		spool.Close()
 		g.retire(spool.Name(), rec)
+		if g.OnRefused != nil && rec.Decision.Verdict != policy.Approved {
+			g.OnRefused(rec)
+		}
 	}()
 	if rec.Decision.Verdict != policy.Approved {
 		deny(w, rec)

@@ -47,7 +47,7 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Known malicious packages | Detects (npm, PyPI, crates.io, by name and version) |
 | Unknown malware in install-time code | Detects some |
 | Unknown malware in code that runs on first use | Detects some, fewer |
-| Behaviour that only shows when code runs | `landwaiter observe`, on request. Exposed 66 of 200 real samples |
+| Behaviour that only shows when code runs | `landwaiter observe`, on request or automatically for items that need review (off by default). Exposed 66 of 200 real samples |
 | Obfuscated or encoded payloads | Detects common forms |
 | Persistence, destruction, credential access, exfiltration | Detects as capabilities of code. Enforced mode also limits the effect |
 | Malicious dependencies, build dependencies, runtime downloads | Each is inspected as it is downloaded |

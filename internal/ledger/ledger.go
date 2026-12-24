@@ -28,11 +28,18 @@ type Record struct {
 	Cached   bool            `json:"static_result_cached,omitempty"`
 }
 
+// Results of a sandbox run. They describe what was seen and decide nothing.
+const (
+	Suspicious   policy.Verdict = "SUSPICIOUS"
+	NothingSeen  policy.Verdict = "NOTHING_SEEN"
+	Inconclusive policy.Verdict = "INCONCLUSIVE"
+)
+
 // Event is one line of the append-only log.
 type Event struct {
 	Time    time.Time      `json:"time"`
 	Session string         `json:"session,omitempty"`
-	Type    string         `json:"type"` // decision, tunnel, refused, approve
+	Type    string         `json:"type"` // decision, tunnel, refused, approve, recheck, observing, observe
 	Verdict policy.Verdict `json:"verdict,omitempty"`
 	Label   string         `json:"label"`
 	Digest  string         `json:"digest,omitempty"`

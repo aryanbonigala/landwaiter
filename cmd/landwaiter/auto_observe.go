@@ -1,0 +1,218 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aryanbonigala/landwaiter/internal/analyze"
+	"github.com/aryanbonigala/landwaiter/internal/ledger"
+	"github.com/aryanbonigala/landwaiter/internal/observe"
+	"github.com/aryanbonigala/landwaiter/internal/policy"
+)
+
+const (
+	observeStep  = 45 * time.Second
+	observeLimit = 10 * time.Minute // for one item, dependencies included
+	observeQueue = 16
+)
+
+// autoObserver runs items that need review in the sandbox, one at a time. The
+// download was already refused, so nobody waits for it, and no result lifts
+// the refusal.
+type autoObserver struct {
+	home  string
+	led   *ledger.Ledger
+	log   *log.Logger
+	run   func(context.Context, observe.Options) (*observe.Report, error)
+	queue chan job
+	done  chan struct{}
+
+	mu      sync.Mutex
+	waiting map[string][]string // digest to the sessions to tell
+}
+
+type job struct {
+	digest, label string
+	opts          observe.Options
+}
+
+func newAutoObserver(h string, led *ledger.Ledger, lg *log.Logger) *autoObserver {
+	return &autoObserver{home: h, led: led, log: lg, run: observe.Run, queue: make(chan job, observeQueue), done: make(chan struct{}), waiting: map[string][]string{}}
+}
+
+// refused is called after a download was refused and its file was kept.
+func (a *autoObserver) refused(rec *ledger.Record) {
+	if rec.Decision.Verdict != policy.Review {
+		return
+	}
+	d := rec.Evidence.Ref.Digest
+	o := observe.Options{Home: a.home, Gateway: gatewayImage, Step: observeStep, Log: io.Discard, EnvFor: proxyEnv}
+	label, err := observeTarget(a.led, d, &o)
+	if err != nil || o.Kind == "" {
+		return // a repository, a program, or something else that cannot be run
+	}
+	if r, err := loadObservation(a.home, d); err == nil {
+		a.tell(observationEvent(r, label), rec.Session)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.waiting[d]; !ok {
+		select {
+		case a.queue <- job{d, label, o}:
+		default:
+			a.log.Printf("observe: too many items are waiting, so %s was not run", d)
+			return
+		}
+	}
+	if !slices.Contains(a.waiting[d], rec.Session) {
+		a.waiting[d] = append(a.waiting[d], rec.Session)
+	}
+	a.tell(ledger.Event{Type: "observing", Label: label, Digest: d}, rec.Session)
+}
+
+func (a *autoObserver) tell(e ledger.Event, session string) {
+	e.Session = session
+	if err := a.led.Log(e); err != nil {
+		a.log.Printf("observe: %v", err)
+	}
+}
+
+// loop works through the queue until ctx ends.
+func (a *autoObserver) loop(ctx context.Context) {
+	defer close(a.done)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case j := <-a.queue:
+			ev := a.observe(ctx, j)
+			if ctx.Err() != nil {
+				return
+			}
+			a.mu.Lock()
+			sessions := a.waiting[j.digest]
+			delete(a.waiting, j.digest)
+			a.mu.Unlock()
+			for _, s := range sessions {
+				a.tell(ev, s)
+			}
+		}
+	}
+}
+
+func (a *autoObserver) observe(ctx context.Context, j job) (ev ledger.Event) {
+	ev = ledger.Event{Type: "observe", Verdict: ledger.Inconclusive, Label: j.label, Digest: j.digest}
+	defer func() {
+		if recover() != nil {
+			a.log.Printf("observe: panic while running %s", j.digest)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, observeLimit)
+	defer cancel()
+	r, err := a.run(ctx, j.opts)
+	if err != nil {
+		a.log.Printf("observe %s: %v", j.digest, err)
+		return ev
+	}
+	if err := saveObservation(a.home, r); err != nil {
+		a.log.Printf("observe: %v", err)
+	}
+	return observationEvent(r, j.label)
+}
+
+// observationEvent describes a result in landwaiter's own words only.
+func observationEvent(r *observe.Report, label string) ledger.Event {
+	ev := ledger.Event{Type: "observe", Verdict: ledger.NothingSeen, Label: label, Digest: r.Digest}
+	switch {
+	case r.Suspicious():
+		ev.Verdict = ledger.Suspicious
+	case !r.Conclusive():
+		ev.Verdict = ledger.Inconclusive
+	}
+	for _, f := range r.Findings {
+		if (f.Severity >= analyze.High || ev.Verdict != ledger.Suspicious) && !slices.Contains(ev.Reasons, f.Title) {
+			ev.Reasons = append(ev.Reasons, f.Title)
+		}
+	}
+	return ev
+}
+
+type savedObservation struct {
+	Sandbox string          `json:"sandbox"`
+	Report  *observe.Report `json:"report"`
+}
+
+func observationPath(h, digest string) string {
+	return filepath.Join(h, "observations", strings.TrimPrefix(digest, "sha256:")+".json")
+}
+
+// saveObservation keeps a result. An inconclusive one never replaces another,
+// and is not reused, so that the item can be run again.
+func saveObservation(h string, r *observe.Report) error {
+	p := observationPath(h, r.Digest)
+	if !r.Suspicious() && !r.Conclusive() {
+		if _, err := os.Stat(p); err == nil {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(savedObservation{observe.Version(), r}, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), "w-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(b)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), p)
+}
+
+func readObservation(h, digest string) (*savedObservation, error) {
+	if !ledger.ValidDigest(digest) || !strings.HasPrefix(digest, "sha256:") {
+		return nil, errors.New("not a file digest")
+	}
+	b, err := os.ReadFile(observationPath(h, digest))
+	if err != nil {
+		return nil, err
+	}
+	var s savedObservation
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, err
+	}
+	if s.Report == nil || s.Report.Digest != digest {
+		return nil, errors.New("saved observation is for something else")
+	}
+	return &s, nil
+}
+
+// loadObservation returns a result that is still good enough to repeat.
+func loadObservation(h, digest string) (*observe.Report, error) {
+	s, err := readObservation(h, digest)
+	if err != nil {
+		return nil, err
+	}
+	if s.Sandbox != observe.Version() || !s.Report.Suspicious() && !s.Report.Conclusive() {
+		return nil, errors.New("saved observation is out of date or inconclusive")
+	}
+	return s.Report, nil
+}
