@@ -43,6 +43,7 @@ Usage:
   landwaiter scan [--json|--sarif] FILE inspect a local archive or script offline
   landwaiter log [-n N]                 show recent decisions
   landwaiter report [--json|--sarif] DIGEST
+  landwaiter observe DIGEST|FILE        run it in a throwaway container and report what it does
   landwaiter recheck [--json]           re-check given packages against OSV
   landwaiter approve DIGEST [REASON]    permit exactly these bytes
   landwaiter revoke DIGEST
@@ -115,6 +116,8 @@ func run(args []string) (int, error) {
 		return 0, showLog(h, args)
 	case "report":
 		return 0, report(h, args)
+	case "observe":
+		return observeCmd(h, args)
 	case "recheck":
 		return recheck(h, args)
 	case "approve", "revoke":

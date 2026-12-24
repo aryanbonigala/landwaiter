@@ -1,0 +1,210 @@
+// Package observe runs an artifact in a throwaway container with decoy
+// credentials and no network, and reports what it did.
+//
+// It adds evidence for a person. A quiet run never approves anything, because
+// software can notice that it is being watched, wait, or need something that
+// the container does not have.
+package observe
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aryanbonigala/landwaiter/internal/enforce"
+)
+
+//go:embed sandbox.sh
+var sandbox []byte
+
+//go:embed Dockerfile
+var dockerfile []byte
+
+// Kind says how to run an artifact.
+type Kind string
+
+const (
+	NPM    Kind = "npm"
+	Wheel  Kind = "wheel"
+	Sdist  Kind = "sdist"
+	Script Kind = "script"
+)
+
+// GuessKind decides from a file name. It returns "" if the name is no help.
+func GuessKind(name string) Kind {
+	switch {
+	case strings.HasSuffix(name, ".whl"):
+		return Wheel
+	case strings.HasSuffix(name, ".tgz"):
+		return NPM
+	case strings.HasSuffix(name, ".tar.gz"), strings.HasSuffix(name, ".zip"):
+		return Sdist
+	case strings.HasSuffix(name, ".sh"):
+		return Script
+	}
+	return ""
+}
+
+// Options describe one observation.
+type Options struct {
+	Home    string // landwaiter home, for the gateway that fetches dependencies
+	Gateway string // gateway image
+	Runtime string // optional OCI runtime
+	File    string // the artifact on disk
+	Name    string // its original file name
+	Digest  string // expected digest, if known
+	Kind    Kind
+	Step    time.Duration // limit for each step
+	Log     io.Writer     // progress, such as npm's messages
+	EnvFor  func(proxy, caDir, cacheDir string) []string
+}
+
+var reName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,200}$`)
+
+// Run observes one artifact.
+func Run(ctx context.Context, o Options) (*Report, error) {
+	name := filepath.Base(o.Name)
+	if !reName.MatchString(name) {
+		name = map[Kind]string{NPM: "artifact.tgz", Script: "artifact.sh"}[o.Kind]
+		if name == "" {
+			return nil, errors.New("pip needs the artifact's original file name")
+		}
+	}
+	// Under the state directory, which only the user can read, and which Docker
+	// must be able to mount for enforced mode anyway.
+	dir, err := os.MkdirTemp(filepath.Join(o.Home, "tmp"), "observe-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	digest, err := copyFile(filepath.Join(dir, name), o.File)
+	if err != nil {
+		return nil, err
+	}
+	if o.Digest != "" && digest != o.Digest {
+		return nil, fmt.Errorf("file is %s, not %s", digest, o.Digest)
+	}
+	image, err := build(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := prepare(ctx, o, dir, name, image); err != nil {
+		return nil, fmt.Errorf("could not fetch what the artifact needs, so it was not run: %w", err)
+	}
+
+	var id [6]byte
+	copy(id[:], filepath.Base(dir)[len("observe-"):])
+	box := "landwaiter-observe-" + hex.EncodeToString(id[:])
+	args := []string{"run", "--rm", "--name=" + box, "--network=none", "--read-only", "--cap-drop=ALL",
+		// Root needs these to set the stage, trace, and look at the result. The
+		// artifact runs as another user, without them.
+		"--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=CHOWN", "--cap-add=KILL", "--cap-add=SYS_PTRACE", "--cap-add=DAC_READ_SEARCH",
+		"--security-opt=no-new-privileges", "--pids-limit=512", "--memory=2g", "--memory-swap=2g", "--cpus=2",
+		"--tmpfs=/log:mode=0700,size=256m", "--tmpfs=/work:exec,size=1g", "--tmpfs=/tmp:exec,mode=1777,size=256m", "--tmpfs=/home/dev:exec,size=64m",
+		"--mount=type=bind,readonly,src=" + dir + ",dst=/in"}
+	if o.Runtime != "" {
+		args = append(args, "--runtime="+o.Runtime)
+	}
+	args = append(args, image, "sh", "/sandbox.sh", string(o.Kind), name, strconv.Itoa(int(o.Step.Seconds())))
+	ctx, cancel := context.WithTimeout(ctx, 3*o.Step+time.Minute)
+	defer cancel()
+	defer exec.Command("docker", "rm", "-f", box).Run()
+	out, err := docker(ctx, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	r, err := judge(out)
+	if err != nil {
+		return nil, err
+	}
+	r.Subject, r.Digest = name, digest
+	return r, nil
+}
+
+// prepare installs dependencies through the gateway without running any code
+// from them or from the artifact.
+func prepare(ctx context.Context, o Options, dir, name, image string) error {
+	var cmd []string
+	switch o.Kind {
+	case NPM:
+		m, _ := json.Marshal(map[string]any{"name": "observe", "private": true})
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), m, 0o600); err != nil {
+			return err
+		}
+		cmd = []string{"npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--install-links", "./" + name}
+	case Wheel:
+		cmd = []string{"pip", "install", "--quiet", "--only-binary=:all:", "--target=/workspace/py", "./" + name}
+	case Sdist, Script:
+		return nil // reading an sdist's requirements would already run its code
+	default:
+		return fmt.Errorf("unknown kind %q", o.Kind)
+	}
+	code, err := enforce.Run(ctx, enforce.Options{Home: o.Home, Workspace: dir, Image: image, Gateway: o.Gateway, Runtime: o.Runtime,
+		Memory: "2g", Pids: 512, Command: cmd, Out: o.Log}, o.EnvFor)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("%s exited with %d", cmd[0], code)
+	}
+	return err
+}
+
+func copyFile(dst, src string) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(out, h), in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), err
+}
+
+// build makes the sandbox image once per version of its two files.
+func build(ctx context.Context) (string, error) {
+	sum := sha256.Sum256(append(append([]byte{}, dockerfile...), sandbox...))
+	image := "landwaiter-observe:" + hex.EncodeToString(sum[:6])
+	if _, err := docker(ctx, nil, "image", "inspect", "-f", "ok", image); err == nil {
+		return image, nil
+	}
+	dir, err := os.MkdirTemp("", "landwaiter-image-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	for n, b := range map[string][]byte{"Dockerfile": dockerfile, "sandbox.sh": sandbox} {
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+			return "", err
+		}
+	}
+	_, err = docker(ctx, nil, "build", "-q", "-t", image, dir)
+	return image, err
+}
+
+func docker(ctx context.Context, in io.Reader, args ...string) (string, error) {
+	c := exec.CommandContext(ctx, "docker", args...)
+	var out, errb bytes.Buffer
+	c.Stdin, c.Stdout, c.Stderr = in, &out, &errb
+	if err := c.Run(); err != nil {
+		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
