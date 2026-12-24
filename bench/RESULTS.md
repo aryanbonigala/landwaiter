@@ -36,12 +36,34 @@ Earlier seeds stopped 1 of 396 and 2 of 396. I fixed those causes, so those samp
 | npm | 121 of 130 (93.1%) | 125 of 130 (96.2%, 91–98%) |
 | PyPI | 100 of 112 (89.3%) | 105 of 112 (93.8%, 88–97%) |
 
+## Running real malware with `observe`
+
+Measured on 24 December 2026. `malware/observe.py` rebuilt 200 packages from the same dataset (seed 902) and ran each one through `landwaiter scan` and `landwaiter observe`. I had not looked at these packages, and I froze the rules before the run. "Exposed" means at least one high or critical finding.
+
+| | npm | PyPI |
+|---|---|---|
+| Exposed by `observe` | 44 of 100 (35–54%) | 22 of 100 (15–31%) |
+| Stopped by the static rules | 57 of 100 (47–66%) | 73 of 100 (64–81%) |
+| Missed by the static rules, exposed by `observe` | 6 of 43 | 6 of 27 |
+| Either | 63 of 100 (53–72%) | 79 of 100 (70–86%) |
+| `observe` gave no conclusion, or could not run it | 50 | 31 |
+| `observe` ran to the end and flagged nothing | 6 | 47 |
+
+The misses have an ordinary explanation in many cases: 58 of the 78 for PyPI and 13 of the 56 for npm contain code that is specific to Windows, judged by a text search. The sandbox runs Linux.
+
+The first version of `observe` had no stand-in network and exposed 1 of 82 samples. I used 89 samples from other seeds to find out why and fix it. They are not in the table.
+
+**False alarms:** `observe_benign.py` ran 100 random packages from the 4,000 most downloaded of each registry (seed 7). None was flagged (0–4%). 7 could not be run and 14 gave no conclusion, for example packages that only contain type definitions.
+
+**Setup:** malware was executed only in a disposable virtual machine, made with Lima, without shared folders and with a firewall that kept it from the host and the local network. The machine was deleted afterwards. The script refuses to start without a marker file. Do not run it anywhere you care about.
+
 ## How to read this
 
 - **The static figures are the ones to use for unreported malware**, and even they are probably optimistic: attackers who know these rules can avoid them, and nobody has tried yet.
 - **The combined figures are not a prediction.** The dataset is public and old enough for its contents to have been reported to OSV. They were computed by joining two runs, not by installing the samples through the gateway.
 - I saw the holdout's *totals* for an earlier sample before making general fixes, so it is not perfectly blind. An earlier sample may also share some packages with this one.
 - Many npm misses are packages with little harmful code in them, such as registry spam. I have not measured how many.
+- `observe` runs only when you ask. The "either" row is what you would get by observing everything.
 - The dataset is mostly npm and PyPI install-time malware. There is no measurement for malicious git repositories, scripts, skills or crates.
 - The project's aim of stopping 99% of malicious artifacts is **not met**.
 

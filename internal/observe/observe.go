@@ -9,6 +9,7 @@ package observe
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +31,9 @@ import (
 
 //go:embed sandbox.sh
 var sandbox []byte
+
+//go:embed sinkhole.py
+var sinkhole []byte
 
 //go:embed Dockerfile
 var dockerfile []byte
@@ -106,12 +111,15 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	}
 
 	var id [6]byte
-	copy(id[:], filepath.Base(dir)[len("observe-"):])
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, err
+	}
 	box := "landwaiter-observe-" + hex.EncodeToString(id[:])
-	args := []string{"run", "--rm", "--name=" + box, "--network=none", "--read-only", "--cap-drop=ALL",
-		// Root needs these to set the stage, trace, and look at the result. The
+	args := []string{"run", "--rm", "--name=" + box, "--network=none", "--dns=127.0.0.1", "--hostname=dev-" + hex.EncodeToString(id[:]), "--read-only", "--cap-drop=ALL",
+		// Root needs these to set the stage, trace, answer the network, and look
+		// at the result. NET_ADMIN covers only this container's own loopback. The
 		// artifact runs as another user, without them.
-		"--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=CHOWN", "--cap-add=KILL", "--cap-add=SYS_PTRACE", "--cap-add=DAC_READ_SEARCH",
+		"--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=CHOWN", "--cap-add=KILL", "--cap-add=SYS_PTRACE", "--cap-add=NET_ADMIN", "--cap-add=NET_BIND_SERVICE", "--cap-add=DAC_READ_SEARCH",
 		"--security-opt=no-new-privileges", "--pids-limit=512", "--memory=2g", "--memory-swap=2g", "--cpus=2",
 		"--tmpfs=/log:mode=0700,size=256m", "--tmpfs=/work:exec,size=1g", "--tmpfs=/tmp:exec,mode=1777,size=256m", "--tmpfs=/home/dev:exec,size=64m",
 		"--mount=type=bind,readonly,src=" + dir + ",dst=/in"}
@@ -180,7 +188,7 @@ func copyFile(dst, src string) (string, error) {
 
 // build makes the sandbox image once per version of its two files.
 func build(ctx context.Context) (string, error) {
-	sum := sha256.Sum256(append(append([]byte{}, dockerfile...), sandbox...))
+	sum := sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole))
 	image := "landwaiter-observe:" + hex.EncodeToString(sum[:6])
 	if _, err := docker(ctx, nil, "image", "inspect", "-f", "ok", image); err == nil {
 		return image, nil
@@ -190,7 +198,7 @@ func build(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	for n, b := range map[string][]byte{"Dockerfile": dockerfile, "sandbox.sh": sandbox} {
+	for n, b := range map[string][]byte{"Dockerfile": dockerfile, "sandbox.sh": sandbox, "sinkhole.py": sinkhole} {
 		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
 			return "", err
 		}

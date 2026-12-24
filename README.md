@@ -130,7 +130,9 @@ SUSPICIOUS  suspicious.sh
            > collector.invalid
 ```
 
-The home directory in there is fake and its credentials are decoys. There is no network. It installs and loads npm packages, wheels and source distributions, and runs shell scripts. [How it works, and how malware can fool it](docs/observe.md). A quiet run never approves anything.
+The home directory in there is fake and its credentials are decoys. The network is a stand-in that answers everything and records what is sent. It installs and loads npm packages, wheels and source distributions, and runs shell scripts. [How it works, and how malware can fool it](docs/observe.md). A quiet run never approves anything.
+
+In a test on 200 real malware samples it exposed 44 of 100 from npm and 22 of 100 from PyPI, including 12 that the static rules had missed. It flagged none of 100 popular packages. It runs Linux, so malware written for Windows does nothing in it.
 
 ### When something turns out to be malware later
 

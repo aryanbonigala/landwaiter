@@ -9,7 +9,9 @@ exec 3>&1 >/dev/null 2>&1 </dev/null
 
 cd $H || exit 90
 mkdir -p .ssh .aws .docker .kube .config/gh .config/solana .claude
-c=decoy-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+c=decoy$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+echo $c >/log/secret
+hostname >/log/hostname
 printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\n%s\n-----END OPENSSH PRIVATE KEY-----\n' $c >.ssh/id_ed25519
 printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' $c $c >.aws/credentials
 echo "//registry.npmjs.org/:_authToken=$c" >.npmrc
@@ -36,22 +38,32 @@ stat -c "%X %n" $decoys >/log/atime0
 
 export HOME=$H USER=dev LOGNAME=dev AWS_ACCESS_KEY_ID=$c AWS_SECRET_ACCESS_KEY=$c GITHUB_TOKEN=$c NPM_TOKEN=$c \
 	npm_config_userconfig=/dev/null npm_config_cache=/work/.npm npm_config_update_notifier=false npm_config_offline=true \
+	NODE_EXTRA_CA_CERTS=/etc/ssl/sandbox-ca.pem SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
 	PIP_NO_INDEX=1 PIP_CACHE_DIR=/work/.pip PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1 PYTHONDONTWRITEBYTECODE=1
 
 # step NAME COMMAND...
 step() {
 	n=$1
 	shift
-	timeout -s KILL "$secs" strace -f -qq -y -s 1024 --kill-on-exit -u dev \
-		-e trace=open,openat,openat2,connect,sendto,sendmsg,sendmmsg,execve -o /log/$n.trace "$@"
-	echo "$n $?" >>/log/steps
-	kill -9 -1
+	# Output goes through a pipe that keeps only its start, so it cannot fill /log.
+	{
+		timeout -s KILL "$secs" strace -f -qq -y -s 1024 --kill-on-exit -u dev \
+		-e trace=open,openat,openat2,connect,sendto,sendmsg,sendmmsg,execve -o /log/$n.trace "$@" 2>&1
+		echo "$n $?" >>/log/steps
+	} | { head -c 60000 >/log/$n.out; cat >/dev/null; }
+	su -s /bin/sh dev -c 'kill -9 -1'
 }
 
 # /in keeps the host's permissions, which may shut out dev.
 cd /work
 cp "/in/$file" . && chmod 644 "$file" || exit 91
 step control cat $H/.landwaiter-control
+# Every address leads to the sinkhole, and this proves that it records.
+ip route add local default dev lo
+python3 -I /sinkhole.py &
+hole=$!
+for i in $(seq 100); do [ -e /log/sinkhole-ready ] && break; sleep 0.1; done
+curl -s -m 10 -d "$c" https://control.invalid/
 case $kind in
 npm)
 	cp -R /in/node_modules /in/package.json . && chmod -R go+rX node_modules package.json && chown -R dev:dev node_modules package.json || exit 91
@@ -63,6 +75,11 @@ wheel | sdist)
 		cp -R /in/py . && chmod -R go+rX py && chown -R dev:dev py || exit 91
 	else
 		step install pip install --no-deps --no-build-isolation --target /work/py "/work/$file"
+		# Older versions of pip ran setup.py directly, and some packages still
+		# expect that.
+		if ! grep -q '^install 0$' /log/steps; then
+			step legacy sh -c 'mkdir -p /work/src && cd /work/src && python3 -m tarfile -e "$1" . && cd ./*/ && exec python3 setup.py install --home=/work/legacy' x "/work/$file"
+		fi
 	fi
 	# addsitedir also runs .pth files, as a normal start of Python would.
 	step load python3 -c '
@@ -85,6 +102,8 @@ sys.exit(bad)' "$file"
 script) step run sh -c 'head -1 "$1" | grep -q bash && exec bash "$1"; exec sh "$1"' x "/work/$file" ;;
 esac
 
+sleep 1
+kill $hole
 cd $H
 stat -c "%X %n" $decoys >/log/atime1
 [ "$(df -k /log | awk 'NR==2{print $4}')" -gt 4096 ] || echo log >>/log/flooded
@@ -99,8 +118,12 @@ for t in /log/*.trace; do
 	grep -E '(connect|sendto|sendmsg|sendmmsg)\(|/home/dev/\.' $t >/log/kept
 	[ "$(stat -c %s /log/kept)" -lt 6000000 ] || echo $n >>/log/flooded
 	head -c 6000000 /log/kept | section "trace $n"
+	tail -c 2000 /log/$n.out | section "output $n"
 done
 section atime0 </log/atime0
 section atime1 </log/atime1
 touch /log/flooded && section flooded </log/flooded
+section net </log/net
+section secret </log/secret
+section hostname </log/hostname
 echo "== end" >&3
