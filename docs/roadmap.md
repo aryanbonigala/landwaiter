@@ -8,7 +8,7 @@ In order of expected value. Nothing here exists yet.
 4. **Release differences.** Compare a new version with the last approved one, which is how most account takeovers show up.
 5. **Provenance.** npm and PyPI attestations, and Sigstore.
 6. **Typosquatting** against download statistics.
-7. **More integrations.** Live-tested Codex hooks, Cursor, Gemini CLI, OpenCode, and Claude Code's own sandbox.
+7. **More integrations.** Cursor, Gemini CLI, OpenCode, and Claude Code's own sandbox.
 8. **More formats.** xz and zstd archives, VS Code extensions, model files and pickles, container images.
 9. **Stronger isolation.** Tested gVisor support and a microVM backend. Windows.
 

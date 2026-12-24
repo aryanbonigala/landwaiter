@@ -13,7 +13,7 @@ import (
 // Existing configuration is never rewritten.
 func initAgent(h string, args []string) error {
 	if len(args) == 0 || args[0] != "codex" {
-		return errors.New("usage: landwaiter init codex [--write]\nClaude Code uses the plugin instead: see docs/install.md")
+		return errors.New("usage: landwaiter init codex [--write]\nClaude Code uses the plugin instead: see the README")
 	}
 	dir := os.Getenv("CODEX_HOME")
 	if dir == "" {

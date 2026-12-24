@@ -44,11 +44,20 @@ No language model takes part in a decision. The rules are fixed and the worst si
 
 ## Install
 
-You need Go 1.27 or later to build it. There is no tagged release yet. A release workflow with checksums, an SBOM and build provenance is written, but has not been run.
+With Go 1.27 or later:
 
 ```sh
 go install github.com/aryanbonigala/landwaiter/cmd/landwaiter@latest
 ```
+
+Without Go, take the file for your system from the [releases page](https://github.com/aryanbonigala/landwaiter/releases) (macOS and Linux, Intel and ARM). Check that GitHub built it from this repository, then put it on your `PATH` as `landwaiter`:
+
+```sh
+gh attestation verify landwaiter-darwin-arm64 --repo aryanbonigala/landwaiter
+chmod +x landwaiter-darwin-arm64 && mv landwaiter-darwin-arm64 /usr/local/bin/landwaiter
+```
+
+This is an early version. Read [what it does not do](#what-it-does-not-do) before you rely on it.
 
 **Claude Code**
 
@@ -65,7 +74,7 @@ Start a new session. That is all.
 landwaiter init codex --write
 ```
 
-Then start Codex, run `/hooks` and trust the hooks. Codex ignores them until you do.
+Then start Codex, run `/hooks` and trust the hooks. Codex ignores them until you do. Downloads are still inspected without the hooks, but Codex is not told why one was refused, and nothing stops it from going around the gateway.
 
 **Any other tool, or your own terminal**
 
