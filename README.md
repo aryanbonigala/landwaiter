@@ -115,6 +115,23 @@ landwaiter approve sha256:… "read it, it is fine"
 
 Known malware cannot be approved.
 
+### When you are not sure
+
+`landwaiter observe` runs a refused download, or any package file, in a throwaway container and tells you what it did. This is shortened output for a harmless test script:
+
+```text
+$ landwaiter observe suspicious.sh
+SUSPICIOUS  suspicious.sh
+  CRITICAL opened decoy credential files during run
+           > ~/.ssh/id_ed25519
+  HIGH     changed files that run at login or inside developer tools
+           > ~/.bashrc
+  MEDIUM   tried to use the network during run
+           > collector.invalid
+```
+
+The home directory in there is fake and its credentials are decoys. There is no network. It installs and loads npm packages, wheels and source distributions, and runs shell scripts. [How it works, and how malware can fool it](docs/observe.md). A quiet run never approves anything.
+
 ### When something turns out to be malware later
 
 In managed mode the running gateway looks up, in OSV, each package this machine has already been given: shortly after start if the last complete recheck is more than 24 hours old, then every 24 hours. You can also run `landwaiter recheck` yourself. It reports any that are now known malware, with the date they were approved, the digest and the advisory. It knows what was downloaded, not where it is installed. Git repositories, URLs and ordinary files are not looked up. A lookup that fails is listed as not checked. A run in which some lookups failed is retried after an hour and is not treated as complete. The command exits with 1 if it finds malware and 2 if it could not check everything. Newly found malware is logged, and the next agent session is told. Set `recheck` to `false` in the policy to turn the automatic lookup off. Enforced mode does not run it.
@@ -133,7 +150,7 @@ The last two rows matter most, because they estimate how it does against malware
 
 ## What it does not do
 
-- It does not run anything to watch its behaviour. Malware that hides well enough passes.
+- It does not watch behaviour unless you ask it to with `landwaiter observe`. Malware that hides well enough passes.
 - It does not analyse compiled programs. A directly downloaded binary needs your review. Binaries inside packages are counted in the report, not inspected.
 - It does not verify signatures or provenance, or detect typosquatting.
 - In managed mode it does not see: web pages the agent reads with its own fetch tool, MCP servers' own traffic, git over SSH, Homebrew, Docker images, and Go programs on macOS (including `go get` and `gh`).

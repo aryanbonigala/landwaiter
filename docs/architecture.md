@@ -70,6 +70,6 @@ Go's standard library, one dependency (`mvdan.cc/sh`, a shell parser used only b
 
 ## State
 
-`~/.landwaiter` holds `policy.json`, `approvals.json`, `events.jsonl` (append-only log), `records/` (full evidence), `static/` (cached analysis, keyed by digest, identity and rule version), `quarantine/` (refused files, for inspection), `cache/` and `ca/`. Separate package-manager caches prevent files fetched before landwaiter was installed from being reused unseen.
+`~/.landwaiter` holds `policy.json`, `approvals.json`, `events.jsonl` (append-only log), `records/` (full evidence), `static/` (cached analysis, keyed by digest, identity and rule version), `quarantine/` (refused files, for inspection), `cache/`, `ca/`, and two small files that remember when past downloads were last rechecked and which alerts were shown. Separate package-manager caches prevent files fetched before landwaiter was installed from being reused unseen.
 
 Verdicts are not cached. Each download is evaluated again with current policy and with intelligence no more than an hour old.

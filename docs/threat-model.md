@@ -47,6 +47,7 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Known malicious packages | Detects (npm, PyPI, crates.io, by name and version) |
 | Unknown malware in install-time code | Detects some |
 | Unknown malware in code that runs on first use | Detects some, fewer |
+| Behaviour that only shows when code runs | `landwaiter observe`, on request. Not measured on real malware |
 | Obfuscated or encoded payloads | Detects common forms |
 | Persistence, destruction, credential access, exfiltration | Detects as capabilities of code. Enforced mode also limits the effect |
 | Malicious dependencies, build dependencies, runtime downloads | Each is inspected as it is downloaded |
@@ -65,6 +66,10 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Container images, Homebrew, system packages | **Not covered** in managed mode. Unreachable in enforced mode by default |
 | Web pages read by the agent's own tools, MCP traffic | **Not covered** |
 | Newly reported malware that is already installed | In managed mode the gateway rechecks past downloads daily and the next session is told. `landwaiter recheck` can also be run by hand. Enforced mode does not recheck automatically |
+
+## Observing hostile code
+
+`landwaiter observe` is the one place where landwaiter runs an artifact on purpose, so it is the riskiest. The artifact runs as an unprivileged user in a container without network, host files or credentials. A kernel vulnerability could still let it out. The analysis described in R5 never runs anything.
 
 ## Residual risks in enforced mode
 

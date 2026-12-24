@@ -33,6 +33,7 @@ type Options struct {
 	Env       []string // names or NAME=value given to the agent, by explicit choice
 	TTY       bool
 	Command   []string
+	Out       io.Writer // receives all output if set, and the command gets no input
 }
 
 // Port is where the gateway listens inside the internal network.
@@ -131,6 +132,9 @@ func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir stri
 	args = append(append(args, o.Image), o.Command...)
 	c := exec.CommandContext(ctx, "docker", args...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if o.Out != nil {
+		c.Stdin, c.Stdout, c.Stderr = nil, o.Out, o.Out
+	}
 	err = c.Run()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
