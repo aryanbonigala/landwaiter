@@ -10,14 +10,14 @@ Thank you for helping. You do not have to write code: a clear report of missed m
 | Fix something small | Open a pull request |
 | Change behaviour, add a rule or a dependency | Open an issue first, so that you don't build something that won't be merged |
 
-The [roadmap](docs/roadmap.md) lists what is planned. [How landwaiter is built](docs/architecture.md) and the [threat model](docs/threat-model.md) explain why things are the way they are.
+[How landwaiter is built](docs/architecture.md) and the [threat model](docs/threat-model.md) explain why things are the way they are.
 
 ## Understand what you submit
 
 This is a security tool. People run it between the internet and their credentials, so every line needs a person who understands it.
 
 - **Be ready to explain your change.** In review I will ask why it works, what happens when it fails, and how someone could get around it.
-- **AI tools are allowed, but you are the author.** Read, run and test what they produce before you submit it. If you used one for more than small completions, say in the pull request what for.
+- **AI tools are allowed, but you are the author.** Use them as much as you like, as long as you understand what you are building. Read, run and test what they produce before you submit it.
 - **Write the issue, the description and your replies yourself.** Rough English is fine. Pasted AI answers are not.
 - **Don't send reports you have not reproduced.** That includes output from scanners and AI reviews.
 
