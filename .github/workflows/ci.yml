@@ -49,6 +49,26 @@ jobs:
         with: { go-version-file: go.mod }
       - run: CGO_ENABLED=0 go build -trimpath -o dist/landwaiter-linux-amd64 ./cmd/landwaiter
       - run: test/enforced/run.sh dist/landwaiter-linux-amd64
+  clients:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: go build -o dist/landwaiter ./cmd/landwaiter
+      - name: Install the package managers
+        run: |
+          npm install -g --force yarn@1.22.22 pnpm@10 bun@1 corepack@0.34
+          command -v pipx || pip3 install --break-system-packages pipx
+          pipx install poetry; pipx install uv
+          command -v wget || brew install wget
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+      - run: test/clients/run.sh dist/landwaiter all
   observe:
     runs-on: ubuntu-latest
     timeout-minutes: 20

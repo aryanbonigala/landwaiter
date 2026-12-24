@@ -1,46 +1,44 @@
-# landwaiter
+<p align="center">
+  <img src="docs/images/banner.svg" alt="landwaiter. Inspects what your AI agent downloads, before your agent can use it." width="100%">
+</p>
 
-**Inspects what your AI agent downloads before your agent can use it.**
+<p align="center">
+  <a href="https://github.com/aryanbonigala/landwaiter/actions/workflows/ci.yml"><img src="https://github.com/aryanbonigala/landwaiter/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/aryanbonigala/landwaiter/releases"><img src="https://img.shields.io/github/v/tag/aryanbonigala/landwaiter?label=version&color=1F6B45" alt="Latest version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/aryanbonigala/landwaiter?color=1F6B45" alt="Apache 2.0 license"></a>
+</p>
 
-You tell Claude Code or Codex to "find a library and set it up". It runs `npm install`, `git clone` and `curl | sh` on your machine, faster than you can check any of it. Landwaiter sits in that path. It holds each download, looks inside, and passes on the same bytes only if they satisfy your policy. If they don't, nothing reaches your disk and the agent is told why, so it can pick something else.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-it-checks">What it checks</a> ·
+  <a href="#how-well-it-works">How well it works</a> ·
+  <a href="#what-it-does-not-do">Limits</a> ·
+  <a href="docs/roadmap.md">Roadmap</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-A *landwaiter* was the customs officer who examined goods as they came ashore.
+You tell Claude Code or Codex to "find a library and set it up". It runs `npm install`, `git clone` and `curl | sh` on your machine, faster than you can check any of it.
+
+Landwaiter sits in that path. It holds each download, looks inside, and passes on the same bytes only if they satisfy your policy. If they don't, nothing reaches your disk and the agent is told why, so it can pick something else.
+
+<img src="docs/images/terminal.svg" alt="Terminal: npm install is-odd succeeds after two downloads were inspected. A script that collects credentials is refused with the reason, and does not reach the machine." width="100%">
+
+<sub>Real output, shortened. The refused script is a harmless stand-in. [The full demo](demo/README.md) shows the evidence report and what Claude Code did with a refusal.</sub>
 
 > [!IMPORTANT]
-> This is early software (v0.1). It stops a lot of known malware and some unknown malware. It does not make installing things safe, and it says so in every report. Read [what it does not do](#what-it-does-not-do) before you rely on it.
-
-```text
-$ landwaiter exec -- curl -fsSL https://raw.githubusercontent.com/aryanbonigala/landwaiter/main/demo/not-really-malware.sh
-curl: (22) The requested URL returned error: 403
-
-Landwaiter refused at least one download, so it did not reach this machine:
-BLOCKED https://raw.githubusercontent.com/…/not-really-malware.sh [sha256:d8c34856…]: code that runs during
-installation collects credentials or the whole environment and can send it over the network.
-```
-
-That is real output, shortened. [The full demo](demo/README.md) includes what Claude Code did with a refusal.
+> This is early software. It stops a lot of known malware and some unknown malware. It does not make installing things safe. Read [what it does not do](#what-it-does-not-do) before you rely on it.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  A[Agent's shell<br/>npm, pip, uv, cargo, git, curl] -->|HTTPS proxy| G[Gateway on your machine]
-  G --> Q[Hold and hash]
-  Q --> I[Open and inspect<br/>never executed]
-  Q --> O[Malware lookup<br/>name and version only]
-  I --> P{Policy<br/>fixed rules}
-  O --> P
-  P -->|approved: same bytes| A
-  P -->|refused: reason| A
-```
+<img src="docs/images/how-it-works.svg" alt="Downloads from the agent's shell go to a gateway on your machine. It holds and hashes the bytes, inspects them without running them, and looks them up in OSV. Fixed policy rules then approve them, and the same bytes are delivered, or refuse them, and the agent is told why. If any step fails, the download is refused." width="100%">
 
-Most tools in this area read the *command* an agent types, or look up the package name. Landwaiter works on the *bytes*, which has three consequences:
+Many tools in this area read the *command* an agent types, or look up the package name. Landwaiter works on the *bytes*:
 
-- **Transitive dependencies and nested installs are covered.** An `npm install` buried in a Makefile goes through the same gateway, without anyone having to recognise the command.
-- **Nothing can be swapped between the check and the install.** The bytes that were inspected are the bytes that are delivered. For git, the approval is for the exact commit ID, which git verifies itself.
+- **Dependencies and nested installs are covered.** An `npm install` buried in a Makefile goes through the same gateway.
+- **Nothing can be swapped between the check and the install.** What was inspected is what is delivered. For git, the approval is for the exact commit ID, which git verifies itself.
 - **It fails closed.** If the gateway is down, a scan crashes or the malware feed is unreachable, the download fails.
 
-No language model takes part in a decision. The rules are fixed and the worst single fact decides.
+No language model takes part in a decision. The rules are fixed, and the worst single fact decides. [More about the design](docs/architecture.md)
 
 ## Install
 
@@ -50,60 +48,40 @@ With Go 1.27 or later:
 go install github.com/aryanbonigala/landwaiter/cmd/landwaiter@latest
 ```
 
-Without Go, take the file for your system from the [releases page](https://github.com/aryanbonigala/landwaiter/releases) (macOS and Linux, Intel and ARM). Check that GitHub built it from this repository, then put it on your `PATH` as `landwaiter`:
+<details>
+<summary><b>Without Go</b></summary>
+
+Take the file for your system from the [releases page](https://github.com/aryanbonigala/landwaiter/releases) (macOS and Linux, Intel and ARM). Check that GitHub built it from this repository, then put it on your `PATH`:
 
 ```sh
 gh attestation verify landwaiter-darwin-arm64 --repo aryanbonigala/landwaiter
 chmod +x landwaiter-darwin-arm64 && mv landwaiter-darwin-arm64 /usr/local/bin/landwaiter
 ```
 
-This is an early version. Read [what it does not do](#what-it-does-not-do) before you rely on it.
+</details>
 
-**Claude Code**
+Then connect your agent:
+
+**Claude Code.** Start a new session afterwards.
 
 ```sh
 claude plugin marketplace add aryanbonigala/landwaiter
 claude plugin install landwaiter@landwaiter
 ```
 
-Start a new session. That is all.
-
-**Codex**
+**Codex.** Start Codex afterwards, run `/hooks` and trust the landwaiter hooks. Without them downloads are still inspected, but nothing stops Codex from going around the gateway.
 
 ```sh
 landwaiter init codex --write
 ```
 
-Then start Codex, run `/hooks` and trust the hooks. Codex ignores them until you do. Downloads are still inspected without the hooks, but Codex is not told why one was refused, and nothing stops it from going around the gateway.
-
-**Any other tool, or your own terminal**
+**Anything else**, including your own terminal:
 
 ```sh
 landwaiter exec -- npm install express
 ```
 
-### Try it
-
-This script is harmless, but it looks like a credential stealer:
-
-```sh
-landwaiter exec -- curl -fsSL https://raw.githubusercontent.com/aryanbonigala/landwaiter/main/demo/not-really-malware.sh
-```
-
-## Three levels of protection
-
-| Level | How | Can a hostile or confused agent get around it? |
-|---|---|---|
-| **Advisory** | You or the agent run `landwaiter scan` | Yes. It is only advice. |
-| **Managed** | Claude Code plugin, Codex hooks, `landwaiter exec` | **Yes, with effort.** It catches ordinary installs, including nested ones, and refuses obvious bypasses. But the agent runs as you, so a determined one can evade it. |
-| **Enforced** | `landwaiter run` | Not by any route we have tested. The agent runs in a container whose only network route is the gateway. Policy, approvals and keys stay outside. A container is still not a perfect boundary. |
-
-```sh
-# Needs Docker, and a gateway image you build once: see docs/enforced.md
-landwaiter run --image my-agent-image -- claude
-```
-
-[Which integrations do what, and what has been tested](docs/integrations.md) · [Enforced mode](docs/enforced.md)
+It has been tested with npm, pnpm, Yarn, Bun, pip, uv, pipx, Poetry, Cargo, git, curl and wget. [What was tested, and how](docs/integrations.md)
 
 ## What it checks
 
@@ -114,7 +92,7 @@ landwaiter run --image my-agent-image -- claude
 - **Hostile archives:** path traversal, escaping links, duplicate members, archive bombs.
 - **Very new releases** that also run code during installation.
 
-Verdicts are `APPROVED`, `REVIEW_REQUIRED`, `BLOCKED` and `ANALYSIS_FAILED`. Only you can approve a refused item, and only for exactly those bytes:
+A refused item stays refused until you read the evidence and approve exactly those bytes. Known malware cannot be approved.
 
 ```sh
 landwaiter log
@@ -122,11 +100,7 @@ landwaiter report sha256:…
 landwaiter approve sha256:… "read it, it is fine"
 ```
 
-Known malware cannot be approved.
-
-### When you are not sure
-
-`landwaiter observe` runs a refused download, or any package file, in a throwaway container and tells you what it did. This is shortened output for a harmless test script:
+**When you are not sure**, `landwaiter observe` runs the item in a throwaway container with decoy credentials and a stand-in for the internet, and tells you what it did:
 
 ```text
 $ landwaiter observe suspicious.sh
@@ -135,29 +109,37 @@ SUSPICIOUS  suspicious.sh
            > ~/.ssh/id_ed25519
   HIGH     changed files that run at login or inside developer tools
            > ~/.bashrc
-  MEDIUM   tried to use the network during run
-           > collector.invalid
 ```
 
-The home directory in there is fake and its credentials are decoys. The network is a stand-in that answers everything and records what is sent. It installs and loads npm packages, wheels and source distributions, and runs shell scripts. [How it works, and how malware can fool it](docs/observe.md). A quiet run never approves anything.
+A quiet run never approves anything. [How it works, and how malware can fool it](docs/observe.md)
 
-In a test on 200 real malware samples it exposed 44 of 100 from npm and 22 of 100 from PyPI, including 12 that the static rules had missed. It flagged none of 100 popular packages. It runs Linux, so malware written for Windows does nothing in it.
+**When something turns out to be malware later**, landwaiter tells you and your next agent session. It looks up what it has already let through once a day. [Details](docs/configuration.md#the-daily-recheck)
 
-### When something turns out to be malware later
+## Levels of protection
 
-In managed mode the running gateway looks up, in OSV, each package this machine has already been given: shortly after start if the last complete recheck is more than 24 hours old, then every 24 hours. You can also run `landwaiter recheck` yourself. It reports any that are now known malware, with the date they were approved, the digest and the advisory. It knows what was downloaded, not where it is installed. Git repositories, URLs and ordinary files are not looked up. A lookup that fails is listed as not checked. A run in which some lookups failed is retried after an hour and is not treated as complete. The command exits with 1 if it finds malware and 2 if it could not check everything. Newly found malware is logged, and the next agent session is told. Set `recheck` to `false` in the policy to turn the automatic lookup off. Enforced mode does not run it.
+| Level | How | Can a hostile or confused agent get around it? |
+|---|---|---|
+| **Advisory** | You or the agent run `landwaiter scan` | Yes. It is only advice. |
+| **Managed** | Claude Code plugin, Codex hooks, `landwaiter exec` | **Yes, with effort.** It catches ordinary installs, including nested ones, and refuses obvious bypasses. But the agent runs as you, so a determined one can evade it. |
+| **Enforced** | `landwaiter run` | Not by any route we have tested. The agent runs in a container whose only network route is the gateway. Policy, approvals and keys stay outside. A container is still not a perfect boundary. |
+
+[Setting up enforced mode](docs/enforced.md) · [What each integration does](docs/integrations.md)
 
 ## How well it works
 
-Measured on 23 December 2026 with samples that were not used to write the rules. Method, limits and how to reproduce it: [bench/RESULTS.md](bench/RESULTS.md).
+Measured in December 2026 with samples that were not used to write the rules.
 
 | | Result | 95% interval |
 |---|---|---|
 | Popular packages wrongly stopped | 0 of 397 | 0–1.0% |
 | Known-malicious npm packages stopped **by the static rules alone** | 68 of 130 (52%) | 44–61% |
 | Known-malicious PyPI packages stopped **by the static rules alone** | 83 of 112 (74%) | 65–81% |
+| Malicious npm packages exposed by `observe` | 44 of 100 | 35–54% |
+| Malicious PyPI packages exposed by `observe` | 22 of 100 | 15–31% |
 
-The last two rows matter most, because they estimate how it does against malware nobody has reported yet. **More than a third of these samples (91 of 242) got past the static rules.** With the malware feed included, 96% and 94% were stopped, but that figure is flattering: the samples come from a public dataset that feeds such databases.
+The static-rule rows matter most, because they estimate how it does against malware nobody has reported yet. **More than a third of these samples got past the static rules.** With the malware feed included, 96% and 94% were stopped, but that figure is flattering: the samples come from a public dataset that feeds such databases.
+
+[Method, limits and how to reproduce it](bench/RESULTS.md)
 
 ## What it does not do
 
@@ -179,10 +161,14 @@ The gateway reads HTTPS traffic from shell commands to known download hosts, usi
 
 ## Related work
 
-Landwaiter would be redundant if these already did the job. Several do parts of it well, and you may want one of them instead: see [docs/prior-art.md](docs/prior-art.md).
+Several other tools do parts of this well, and you may want one of them instead. [How they compare](docs/prior-art.md)
 
 ## Contributing
 
-Missed malware and false alarms are the most useful reports. See [CONTRIBUTING.md](CONTRIBUTING.md), the [roadmap](docs/roadmap.md) and, for vulnerabilities, [SECURITY.md](SECURITY.md).
+Reports of missed malware and false alarms help most. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report them, how to set up the code, and what I expect of a pull request. Please report vulnerabilities [privately](SECURITY.md).
+
+## The name
+
+A *landwaiter* was the customs officer who examined goods as they came ashore.
 
 Licensed under [Apache 2.0](LICENSE).

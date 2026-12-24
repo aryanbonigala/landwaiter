@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/aryanbonigala/landwaiter/discussions
+    about: Ask how something works, or talk through an idea before building it.
+  - name: Security vulnerability
+    url: https://github.com/aryanbonigala/landwaiter/security/advisories/new
+    about: Report it privately. Please do not open a public issue.

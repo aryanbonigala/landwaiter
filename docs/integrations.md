@@ -1,6 +1,6 @@
 # Integrations
 
-What each integration does, and what has actually been tried. Last checked 23 December 2026.
+What each integration does, and what has actually been tried. Last checked 24 December 2026.
 
 | | Level | Shell traffic goes through the gateway | Bypass attempts refused | Agent told the reason | Tested |
 |---|---|---|---|---|---|
@@ -12,7 +12,7 @@ What each integration does, and what has actually been tried. Last checked 23 De
 
 ## Clients
 
-Tried through the gateway with real registries: npm, pip, uv, git, curl. The settings also cover yarn, pnpm, bun, cargo, wget, poetry and pipx, which have **not** been tested.
+`test/clients/run.sh` installs a small package with npm, pnpm, Yarn 1 and 4, Bun, pip, uv, pipx, Poetry and Cargo, and fetches files with git, curl and wget. For each it checks that the download was inspected, and that it fails when the gateway is stopped. It runs in CI on Linux and macOS.
 
 ## Known gaps in managed mode
 
