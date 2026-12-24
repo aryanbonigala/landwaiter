@@ -26,6 +26,6 @@ The name of this project is close to tidewaiter's by coincidence of history: bot
 - **GuardDog, YARA-X, Semgrep:** good candidates for an optional, sandboxed second engine. Not included yet, to keep the code that parses hostile input small.
 - **Syft, Grype, Trivy, ClamAV:** they answer different questions (inventory, vulnerabilities, known files), and add large dependencies.
 - **Open Policy Agent:** our policy is seven fields. A policy language would be harder to audit than the function it replaced.
-- **gVisor, Firecracker:** gVisor can be chosen as the container runtime. A microVM backend is on the roadmap.
+- **gVisor, Firecracker:** gVisor can be chosen as the container runtime. There is no microVM backend.
 
 Guidance used: [OWASP Top 10 for Agentic Applications](https://genai.owasp.org/top-10-for-agentic-applications-2026/), mainly ASI04, agentic supply chain.

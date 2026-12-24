@@ -15,5 +15,5 @@ body:
     attributes:
       label: Before you send it
       options:
-        - { label: "I read the [roadmap](https://github.com/aryanbonigala/landwaiter/blob/main/docs/roadmap.md) and searched the existing issues.", required: true }
+        - { label: "I searched the existing issues.", required: true }
         - { label: I would like to work on this myself. }

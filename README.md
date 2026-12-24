@@ -13,7 +13,6 @@
   <a href="#what-it-checks">What it checks</a> ·
   <a href="#how-well-it-works">How well it works</a> ·
   <a href="#what-it-does-not-do">Limits</a> ·
-  <a href="docs/roadmap.md">Roadmap</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
