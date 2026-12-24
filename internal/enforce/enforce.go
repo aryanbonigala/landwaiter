@@ -158,12 +158,16 @@ func waitReady(ctx context.Context, gw string) error {
 		if c.Run() == nil {
 			return nil
 		}
+		if up, err := docker(ctx, "inspect", "--format={{.State.Running}}", gw); err == nil && strings.TrimSpace(up) == "false" {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	logs, _ := docker(ctx, "logs", "--tail=20", gw)
-	return fmt.Errorf("gateway did not become ready: %s", logs)
+	// It logs to stderr, which docker passes on as such.
+	logs, _ := exec.CommandContext(ctx, "docker", "logs", "--tail=20", gw).CombinedOutput()
+	return fmt.Errorf("the gateway container did not start. If landwaiter was updated, rebuild its image, see docs/enforced.md. It said: %s", bytes.TrimSpace(logs))
 }

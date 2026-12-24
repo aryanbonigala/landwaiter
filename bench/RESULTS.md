@@ -65,7 +65,7 @@ I repeated both static runs on 24 December, after fixing how the benchmark rebui
 - **The combined figures are not a prediction.** The dataset is public and old enough for its contents to have been reported to OSV. They were computed by joining two runs, not by installing the samples through the gateway.
 - I saw the holdout's *totals* for an earlier sample before making general fixes, so it is not perfectly blind. An earlier sample may also share some packages with this one.
 - Many npm misses are packages with little harmful code in them, such as registry spam. I have not measured how many.
-- The "either" row is what you would get by observing **every** download, which landwaiter does not do. Automatic runs cover only items that the static rules already refused for review, so they explain refusals and do not raise these rates.
+- The "either" row is what you would get by observing **every** download, which landwaiter does not do. Strict mode observes only packages that run code during installation: 5 of the 43 missed npm samples and 5 of the 27 missed PyPI samples both do that and were exposed.
 - The dataset is mostly npm and PyPI install-time malware. There is no measurement for malicious git repositories, scripts, skills or crates.
 - The project's aim of stopping 99% of malicious artifacts is **not met**.
 

@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -23,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aryanbonigala/landwaiter/internal/analyze"
+	"github.com/aryanbonigala/landwaiter/internal/artifact"
 	"github.com/aryanbonigala/landwaiter/internal/ca"
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
@@ -167,6 +170,48 @@ func TestOnRefusedRunsAfterTheFileIsKept(t *testing.T) {
 	r.get(npmURL)
 	if len(got) != 1 {
 		t.Errorf("called %d times, want 1", len(got))
+	}
+}
+
+func TestOnInstallDecidesBeforeDelivery(t *testing.T) {
+	runs := pkg("package.json", `{"name":"x","scripts":{"postinstall":"node p.js"}}`, "p.js", "console.log(1)")
+	for name, tc := range map[string]struct {
+		body    []byte
+		found   []analyze.Finding
+		err     error
+		called  bool
+		verdict policy.Verdict
+	}{
+		"quiet":           {runs, nil, nil, true, policy.Approved},
+		"medium":          {runs, []analyze.Finding{{Title: "t", Severity: analyze.Medium}}, nil, true, policy.Approved},
+		"suspicious":      {runs, []analyze.Finding{{Title: "t", Severity: analyze.High}}, nil, true, policy.Review},
+		"stole":           {runs, []analyze.Finding{{Title: "t", Severity: analyze.Critical}}, nil, true, policy.Blocked},
+		"broken":          {runs, nil, errors.New("no docker"), true, policy.Failed},
+		"no install code": {good, nil, errors.New("must not run"), false, policy.Approved},
+		"already blocked": {bad, nil, errors.New("must not run"), false, policy.Blocked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, false, serve(tc.body))
+			called := false
+			r.g.OnInstall = func(_ context.Context, _ artifact.Ref, file string) ([]analyze.Finding, error) {
+				called = true
+				if b, err := os.ReadFile(file); err != nil || !bytes.Equal(b, tc.body) {
+					t.Errorf("not the downloaded file: %v", err)
+				}
+				return tc.found, tc.err
+			}
+			code, b, h := r.get(npmURL)
+			if called != tc.called {
+				t.Errorf("called = %v", called)
+			}
+			if tc.verdict == policy.Approved {
+				if code != 200 || !bytes.Equal(b, tc.body) {
+					t.Errorf("code %d", code)
+				}
+			} else if code != 403 || verdictOf(h) != string(tc.verdict) || bytes.Contains(b, tc.body[:32]) {
+				t.Errorf("code %d, verdict %s", code, verdictOf(h))
+			}
+		})
 	}
 }
 

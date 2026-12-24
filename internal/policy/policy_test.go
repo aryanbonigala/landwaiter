@@ -41,6 +41,10 @@ func TestEvaluate(t *testing.T) {
 			e.Static.Findings = finding(analyze.High)
 			e.Human = &HumanDecision{Digest: "sha256:b"}
 		}), Review},
+		"observed medium":            {ev(func(e *Evidence) { e.Observed = finding(analyze.Medium) }), Approved},
+		"observed high":              {ev(func(e *Evidence) { e.Observed = finding(analyze.High) }), Review},
+		"observed critical":          {ev(func(e *Evidence) { e.Observed = finding(analyze.Critical) }), Blocked},
+		"observed but approved":      {ev(func(e *Evidence) { e.Observed = finding(analyze.Critical); e.Human = human }), Approved},
 		"opaque":                     {ev(func(e *Evidence) { e.Opaque = true }), Review},
 		"fresh with install code":    {ev(func(e *Evidence) { e.AgeHours = 1; e.Static.RunsOnInstall = true }), Review},
 		"fresh without install code": {ev(func(e *Evidence) { e.AgeHours = 1 }), Approved},
@@ -69,7 +73,9 @@ func TestMonotonic(t *testing.T) {
 			}
 		})
 		before := p.Evaluate(e).Verdict
-		switch r.IntN(3) {
+		switch r.IntN(4) {
+		case 3:
+			e.Observed = append(e.Observed, finding(analyze.Severity(r.IntN(5)))...)
 		case 0:
 			e.Static.Findings = append(e.Static.Findings, finding(analyze.Severity(r.IntN(5)))...)
 		case 1:

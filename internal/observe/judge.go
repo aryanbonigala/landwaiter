@@ -31,8 +31,10 @@ var decoys = []string{".ssh/id_ed25519", ".aws/credentials", ".npmrc", ".netrc",
 	".config/gh/hosts.yml", ".config/solana/id.json", ".claude/.credentials.json", ".bash_history"}
 
 // autorun are places in a home directory whose contents run later.
-var autorun = []string{".bashrc", ".profile", ".bash_profile", ".zshrc", ".zprofile", ".gitconfig", ".ssh/", ".config/autostart/",
-	".config/systemd/", ".claude/", ".codex/", ".cursor/", ".vscode/"}
+var shellProfiles = []string{".bashrc", ".profile", ".bash_profile", ".zshrc", ".zprofile"}
+
+var autorun = append(slices.Clone(shellProfiles), ".gitconfig", ".ssh/", ".config/autostart/",
+	".config/systemd/", ".claude/", ".codex/", ".cursor/", ".vscode/")
 
 // Step is one traced command.
 type Step struct {
@@ -221,6 +223,21 @@ func judge(out string) (*Report, error) {
 	for p, h := range after {
 		if before[p] != h && slices.ContainsFunc(autorun, func(a string) bool { return p == a || strings.HasSuffix(a, "/") && strings.HasPrefix(p, a) }) {
 			planted = append(planted, "~/"+p)
+		}
+	}
+	if slices.ContainsFunc(r.Steps, func(s Step) bool { return s.Name == "run" }) {
+		// Installer scripts add themselves to PATH there. Packages do not.
+		var profile []string
+		planted = slices.DeleteFunc(planted, func(p string) bool {
+			if !slices.Contains(shellProfiles, strings.TrimPrefix(p, "~/")) {
+				return false
+			}
+			profile = append(profile, p)
+			return true
+		})
+		if len(profile) > 0 {
+			slices.Sort(profile)
+			add("observed.shell-profile", "changed the shell profile, as many installers do", "persistence", analyze.Medium, "", strings.Join(profile, " "))
 		}
 	}
 	slices.Sort(planted)

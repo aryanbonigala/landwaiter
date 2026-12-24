@@ -56,9 +56,31 @@ It is off by default because it runs code that landwaiter already finds doubtful
 
 It needs Docker and the gateway image, as above. Rebuild the image when you update landwaiter. If a run fails, the result is "no conclusion" and the cause is in `~/.landwaiter/gateway.log`.
 
+## Strict mode
+
+Set `"observe_installs": true` and restart the gateway. Now a download that passed every other check, but runs code during installation, is run in the sandbox **before** it is delivered. That covers:
+
+- npm packages with an install script or a `binding.gyp`,
+- Python source distributions with a `setup.py`, and wheels that run code at every Python start,
+- scripts that are downloaded directly, such as `curl ... | sh` installers.
+
+What happens next:
+
+- If it did something critical in the sandbox, such as reading the decoy keys, it is `BLOCKED`. If it did something of high severity, it needs review.
+- If the sandbox itself does not work, for example because Docker is not running, the download is refused with `ANALYSIS_FAILED`.
+- If the run gives no conclusion and nothing suspicious was seen, it **is delivered**. This happens when the item fails to install, load or finish in time. Many honest items do, because they need a compiler, another system or the real internet. Malware can do so on purpose.
+
+The install waits, usually 5 to 25 seconds for each item, and in rare cases minutes. The result is kept, so the next install does not wait. Two run at a time, so several at once take longer.
+
+This is the setting that can stop malware the static rules miss. In the benchmark the rules missed 70 of 200 samples. 10 of those run code during installation and were exposed by `observe`. I worked that out from the earlier runs and did not send the samples through strict mode.
+
+False alarms, from small samples: I ran 44 popular packages that execute code during installation with `observe`. None was flagged, 17 gave no conclusion and one could not be run. I also downloaded ten well-known install scripts in strict mode. nvm's was stopped because it edits the shell profile, so for scripts that is now reported but does not stop them. None of the other nine ran to the end, so strict mode says little about installers.
+
+It does nothing about packages that act only when they are used, and it runs more unknown code on your machine, in a container.
+
 ## What has been tested
 
-- `test/observe/run.py` runs 36 harmless fixtures, in CI on Linux and by hand on macOS. They read decoys directly, through links, after moving them and from detached processes; send them by HTTPS, DNS and raw sockets; plant hooks; delete files; attack the tracer; forge output; flood the log; and stall.
+- `test/observe/run.py` runs 37 harmless fixtures, in CI on Linux and by hand on macOS. They read decoys directly, through links, after moving them and from detached processes; send them by HTTPS, DNS and raw sockets; plant hooks; delete files; attack the tracer; forge output; flood the log; and stall.
 - 200 real malware samples: 66 exposed.
 - 100 popular packages: none flagged, 21 without a conclusion.
 

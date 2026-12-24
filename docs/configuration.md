@@ -12,7 +12,8 @@
   "review_vulnerable": false,
   "max_git_tips": 64,
   "recheck": true,
-  "observe": false
+  "observe": false,
+  "observe_installs": false
 }
 ```
 
@@ -27,6 +28,7 @@
 | `max_git_tips` | Most branches and tags one git fetch may request. |
 | `recheck` | If `false`, the managed gateway does not recheck past downloads in the background. Default `true`. Ignored in enforced mode. `landwaiter recheck` still works. |
 | `observe` | If `true`, downloads that need review are run in a sandbox right after they are refused. Default `false`, because it executes them on your machine. Needs Docker. Ignored in enforced mode. [Details](observe.md#running-it-automatically) |
+| `observe_installs` | Strict mode. If `true`, a package that runs code during installation, or a downloaded script, is first run in a sandbox, and the install waits for the result. Default `false`. Needs Docker. Ignored in enforced mode. [Details](observe.md#strict-mode) |
 
 Restart with `landwaiter stop && landwaiter start` after a change.
 

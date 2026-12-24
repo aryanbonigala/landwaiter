@@ -94,14 +94,18 @@ func observeTarget(led *ledger.Ledger, d string, o *observe.Options) (string, er
 	if err != nil {
 		return "", fmt.Errorf("no investigation is recorded for that digest: %w", err)
 	}
-	ref := rec.Evidence.Ref
-	o.Digest = d
-	o.File = filepath.Join(led.Dir, "quarantine", strings.TrimPrefix(d, "sha256:"))
+	err = refTarget(rec.Evidence.Ref, filepath.Join(led.Dir, "quarantine", strings.TrimPrefix(d, "sha256:")), o)
+	return rec.Evidence.Ref.Label(), err
+}
+
+// refTarget fills in o for a downloaded file.
+func refTarget(ref artifact.Ref, file string, o *observe.Options) error {
+	o.Digest, o.File = ref.Digest, file
 	src, _, _ := strings.Cut(ref.Source, "?")
 	o.Name = src[strings.LastIndex(src, "/")+1:]
 	f, err := os.Open(o.File)
 	if err != nil {
-		return "", errors.New("only refused files are kept; download this one yourself and pass the file")
+		return errors.New("only refused files are kept; download this one yourself and pass the file")
 	}
 	defer f.Close()
 	o.Kind = observe.GuessKind(o.Name)
@@ -116,7 +120,7 @@ func observeTarget(led *ledger.Ledger, d string, o *observe.Options) (string, er
 			o.Kind = observe.Script
 		}
 	}
-	return ref.Label(), nil
+	return nil
 }
 
 var reShell = regexp.MustCompile(`^#! ?/(?:usr/)?bin/(?:env )?(?:ba|da)?sh\b`)
