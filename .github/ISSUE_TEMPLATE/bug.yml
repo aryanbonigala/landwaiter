@@ -1,0 +1,16 @@
+name: Bug
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes: { label: Steps to reproduce, description: The shortest list of commands that shows it. }
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes: { label: What happened, and what did you expect?, description: "Include the error. `~/.landwaiter/gateway.log` may help. Remove private names and tokens first." }
+    validations: { required: true }
+  - type: input
+    id: env
+    attributes: { label: Versions, description: "`landwaiter version`, your operating system, and the agent or package manager with its version.", placeholder: "landwaiter v0.1.1, macOS 26.3, npm 11.19.1" }
+    validations: { required: true }

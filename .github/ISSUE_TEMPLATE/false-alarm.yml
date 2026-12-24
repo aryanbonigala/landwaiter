@@ -1,0 +1,20 @@
+name: False alarm
+description: Something legitimate was stopped
+labels: [false-positive]
+body:
+  - type: input
+    id: item
+    attributes: { label: Package or repository, description: With the exact version or commit., placeholder: "npm:example@1.2.3" }
+    validations: { required: true }
+  - type: textarea
+    id: report
+    attributes: { label: Report, description: "Output of `landwaiter report <digest>`. `landwaiter log` shows the digest.", render: text }
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes: { label: Why is it legitimate?, description: What does the flagged code do? }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Landwaiter version, description: Output of `landwaiter version`. }
+    validations: { required: true }
