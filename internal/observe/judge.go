@@ -1,9 +1,15 @@
 package observe
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -32,6 +38,8 @@ var autorun = []string{".bashrc", ".profile", ".bash_profile", ".zshrc", ".zprof
 type Step struct {
 	Name string `json:"name"`
 	Exit int    `json:"exit"`
+	// Output is the end of what a failed step printed. Attacker-controlled.
+	Output string `json:"output,omitempty"`
 }
 
 // Report is what was seen.
@@ -92,6 +100,16 @@ func judge(out string) (*Report, error) {
 	if !slices.Contains(hidden, control) {
 		return nil, errors.New("access times are not recorded here")
 	}
+	sent, err := parseNet(s["net"])
+	if err != nil {
+		return nil, err
+	}
+	secret, machine := strings.TrimSpace(s["secret"]), strings.TrimSpace(s["hostname"])
+	if secret == "" || machine == "" || len(sent) == 0 || sent[0].Port != 53 || !slices.ContainsFunc(sent, func(m message) bool {
+		return m.Host == "control.invalid" && m.Port == 443 && carries(m.Data, secret)
+	}) {
+		return nil, errors.New("the stand-in network did not record its own control request")
+	}
 	r := &Report{Findings: []analyze.Finding{}}
 	for _, l := range strings.Split(strings.TrimSpace(s["steps"]), "\n") {
 		name, code, _ := strings.Cut(l, " ")
@@ -102,10 +120,16 @@ func judge(out string) (*Report, error) {
 		if name == "control" {
 			continue
 		}
-		r.Steps = append(r.Steps, Step{name, n})
+		st := Step{Name: name, Exit: n}
+		if n != 0 {
+			st.Output = analyze.Clean(s["output "+name], 2000)
+		}
+		r.Steps = append(r.Steps, st)
 		switch {
 		case n == 137:
 			r.Caveats = append(r.Caveats, name+" was stopped at the time or memory limit, so later behaviour was not seen")
+		case name == "install" && n != 0 && strings.Contains(s["steps"], "legacy 0\n"):
+			// The older way of installing worked, so the artifact did run.
 		case n != 0:
 			r.Caveats = append(r.Caveats, name+" failed, so some behaviour may not have been seen")
 		}
@@ -139,6 +163,47 @@ func judge(out string) (*Report, error) {
 			}
 		}
 	}
+	var stole, told, collectors, bare, asked []string
+	for _, m := range sent {
+		if m.Host == "control.invalid" {
+			continue
+		}
+		to := fmt.Sprintf("%s port %d", analyze.Clean(m.Host, 253), m.Port)
+		switch {
+		case carries(m.Data, secret) || carries([]byte(m.Host), secret):
+			stole = appendNew(stole, to)
+		case carries(m.Data, machine) || carries([]byte(m.Host), machine):
+			told = appendNew(told, to)
+		}
+	}
+	for _, h := range r.Hosts {
+		if analyze.IsCollector(h) {
+			collectors = appendNew(collectors, h)
+		}
+		// Every name resolves to the sinkhole, so an address seen here was
+		// written into the program.
+		if a, _, ok := strings.Cut(h, " port "); ok && !slices.Contains(resolvers, a) {
+			bare = appendNew(bare, h)
+		}
+		if reWhereAmI.MatchString(h) {
+			asked = appendNew(asked, h)
+		}
+	}
+	if len(stole) > 0 {
+		add("observed.exfiltration", "sent decoy credentials over the network", "exfiltration", analyze.Critical, "", strings.Join(stole, ", "))
+	}
+	if len(told) > 0 {
+		add("observed.fingerprint", "sent this machine's name over the network", "exfiltration", analyze.High, "", strings.Join(told, ", "))
+	}
+	if len(collectors) > 0 {
+		add("observed.collector", "contacted a service used to collect stolen data", "exfiltration", analyze.High, "", strings.Join(collectors, " "))
+	}
+	if len(bare) > 0 {
+		add("observed.bare-address", "connected to an address written into the program instead of a named server", "network", analyze.High, "", strings.Join(bare, ", "))
+	}
+	if len(asked) > 0 {
+		add("observed.public-address", "asked a public service for this machine's address or location", "discovery", analyze.High, "", strings.Join(asked, " "))
+	}
 	hidden = slices.DeleteFunc(hidden, func(p string) bool { return seen[p] })
 	if len(hidden) > 0 {
 		add("observed.credentials-hidden", "read decoy credential files and hid it from the trace", "credential-access", analyze.Critical, "", "~/"+strings.Join(hidden, " ~/"))
@@ -168,6 +233,74 @@ func judge(out string) (*Report, error) {
 	}
 	slices.SortStableFunc(r.Findings, func(a, b analyze.Finding) int { return int(b.Severity) - int(a.Severity) })
 	return r, nil
+}
+
+type message struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	Data []byte `json:"data"`
+}
+
+func parseNet(s string) ([]message, error) {
+	var out []message
+	d := json.NewDecoder(strings.NewReader(s))
+	for {
+		var m message
+		if err := d.Decode(&m); err == io.EOF {
+			return out, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("network record is damaged: %w", err)
+		}
+		out = append(out, m)
+	}
+}
+
+// resolvers are public DNS servers, which programs do name by address.
+var resolvers = []string{"1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "208.67.222.222", "2606:4700:4700::1111", "2001:4860:4860::8888"}
+
+var reWhereAmI = regexp.MustCompile(`(?i)(?:^|\.)(?:ipify\.org|ip-api\.com|ipinfo\.io|ifconfig\.(?:me|co|io)|icanhazip\.com|ipapi\.co|checkip\.amazonaws\.com|ident\.me|myip\.com|ipecho\.net|geojs\.io|ipwho\.is|ip\.sb|wtfismyip\.com)$`)
+
+func appendNew(l []string, s string) []string {
+	if slices.Contains(l, s) || len(l) == 20 {
+		return l
+	}
+	return append(l, s)
+}
+
+var reEncoded = regexp.MustCompile(`[A-Za-z0-9+/_-]{16,}`)
+
+// carries looks for a value in what was sent, also when it is compressed or
+// encoded as base64 or hex, up to three layers deep.
+func carries(b []byte, value string) bool { return carriesAt(b, []byte(value), 3) }
+
+func carriesAt(b, value []byte, depth int) bool {
+	if bytes.Contains(b, value) || bytes.Contains(bytes.ToLower(b), []byte(hex.EncodeToString(value))) {
+		return true
+	}
+	if depth == 0 {
+		return false
+	}
+	if i := bytes.Index(b, []byte{0x1f, 0x8b, 8}); i >= 0 {
+		if z, err := gzip.NewReader(bytes.NewReader(b[i:])); err == nil {
+			// A cut-off stream still yields what came before the cut.
+			plain, _ := io.ReadAll(io.LimitReader(z, 4<<20))
+			if carriesAt(plain, value, depth-1) {
+				return true
+			}
+		}
+	}
+	if u, err := url.QueryUnescape(string(b)); err == nil && u != string(b) && carriesAt([]byte(u), value, depth-1) {
+		return true
+	}
+	for _, m := range reEncoded.FindAll(b, 200) {
+		std := strings.NewReplacer("-", "+", "_", "/").Replace(string(m))
+		plain := make([]byte, base64.RawStdEncoding.DecodedLen(len(std)))
+		n, _ := base64.RawStdEncoding.Decode(plain, []byte(std))
+		if carriesAt(plain[:n], value, depth-1) {
+			return true
+		}
+	}
+	return false
 }
 
 func sums(s string) map[string]string {
@@ -234,7 +367,7 @@ func contacted(trace string) []string {
 		for _, re := range []*regexp.Regexp{reInet4, reInet6} {
 			// Port 53 is the resolver, and the name is already listed. Resolvers
 			// also "connect" to port 65535 or 0 to choose a source address.
-			if m := re.FindStringSubmatch(l); m != nil && m[1] != "53" && m[1] != "65535" && m[1] != "0" && !strings.HasPrefix(m[2], "127.") && m[2] != "::1" {
+			if m := re.FindStringSubmatch(l); m != nil && m[1] != "53" && m[1] != "65535" && m[1] != "0" && m[2] != "203.0.113.7" && !strings.HasPrefix(m[2], "127.") && m[2] != "::1" {
 				add(m[2] + " port " + m[1])
 			}
 		}

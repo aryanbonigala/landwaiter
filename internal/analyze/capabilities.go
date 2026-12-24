@@ -89,7 +89,7 @@ var matchers = []matcher{
 	m(capExfilHost, `discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot|pastebin\.com/raw|transfer\.sh/|\bfile\.io/|\bgofile\.io|\banonfiles|\.trycloudflare\.com|\bix\.io\b`,
 		"discord", "telegram", "pastebin", "transfer.sh", "file.io", "gofile", "anonfiles", "trycloudflare", "ix.io"),
 	// Services that exist to receive a single hidden callback.
-	m(capCollector, `webhook\.site|\.(?:oast|interact)\.(?:fun|pro|live|site|online|me|sh)\b|\boastify\.com|burpcollaborator|requestbin|pipedream\.net|\.ngrok(?:-free)?\.(?:io|app|dev)|hookbin|beeceptor\.com|\bcanarytokens\b`,
+	m(capCollector, collectorHosts,
 		"webhook.site", ".oast", ".interact", "oastify", "burpcollab", "requestbin", "pipedream", "ngrok", "hookbin", "beeceptor", "canarytokens"),
 	m(capRawIP, `https?://(?:[1-9]\d?|1[013-9]\d|12[0-689]|2[0-4]\d|25[0-5])(?:\.\d{1,3}){3}(?::\d+)?/`, "http://", "https://"),
 	m(capMetadataSvc, `169\.254\.169\.254|metadata\.google\.internal|169\.254\.170\.2`, "169.254", "metadata.google"),
@@ -213,3 +213,11 @@ func obfuscated(b []byte) (int, bool) {
 
 func (c capability) has(want capability) bool { return c&want == want }
 func (c capability) any(of capability) bool   { return c&of != 0 }
+
+// collectorHosts are services that hand out throwaway addresses to receive data.
+const collectorHosts = `webhook\.site|\.(?:oast|interact)\.(?:fun|pro|live|site|online|me|sh)\b|\boastify\.com|burpcollaborator|requestbin|pipedream\.net|\.ngrok(?:-free)?\.(?:io|app|dev)|hookbin|beeceptor\.com|\bcanarytokens\b`
+
+var reCollector = regexp.MustCompile("(?i)" + collectorHosts)
+
+// IsCollector reports whether host belongs to such a service.
+func IsCollector(host string) bool { return reCollector.MatchString(host) }
