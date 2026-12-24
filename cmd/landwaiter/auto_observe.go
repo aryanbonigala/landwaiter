@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aryanbonigala/landwaiter/internal/analyze"
+	"github.com/aryanbonigala/landwaiter/internal/artifact"
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/observe"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
@@ -57,8 +58,8 @@ func (a *autoObserver) refused(rec *ledger.Record) {
 	d := rec.Evidence.Ref.Digest
 	o := observe.Options{Home: a.home, Gateway: gatewayImage, Step: observeStep, Log: io.Discard, EnvFor: proxyEnv}
 	label, err := observeTarget(a.led, d, &o)
-	if err != nil || o.Kind == "" {
-		return // a repository, a program, or something else that cannot be run
+	if err != nil || !runnable(rec.Evidence.Ref.Kind, o.Kind) {
+		return
 	}
 	if r, err := loadObservation(a.home, d); err == nil {
 		a.tell(observationEvent(r, label), rec.Session)
@@ -78,6 +79,12 @@ func (a *autoObserver) refused(rec *ledger.Record) {
 		a.waiting[d] = append(a.waiting[d], rec.Session)
 	}
 	a.tell(ledger.Event{Type: "observing", Label: label, Digest: d}, rec.Session)
+}
+
+// runnable leaves out repositories, programs, and archives that are not known
+// to be packages.
+func runnable(ref artifact.Kind, k observe.Kind) bool {
+	return k == observe.Script || k != "" && (ref == artifact.NPM || ref == artifact.PyPI)
 }
 
 func (a *autoObserver) tell(e ledger.Event, session string) {
@@ -156,14 +163,12 @@ func observationPath(h, digest string) string {
 	return filepath.Join(h, "observations", strings.TrimPrefix(digest, "sha256:")+".json")
 }
 
-// saveObservation keeps a result. An inconclusive one never replaces another,
-// and is not reused, so that the item can be run again.
+// saveObservation keeps the result that says most. Software can behave on a
+// second run, so nothing replaces a suspicious result except another one.
 func saveObservation(h string, r *observe.Report) error {
 	p := observationPath(h, r.Digest)
-	if !r.Suspicious() && !r.Conclusive() {
-		if _, err := os.Stat(p); err == nil {
-			return nil
-		}
+	if old, err := readObservation(h, r.Digest); err == nil && rank(old.Report) > rank(r) {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
@@ -185,6 +190,16 @@ func saveObservation(h string, r *observe.Report) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), p)
+}
+
+func rank(r *observe.Report) int {
+	switch {
+	case r.Suspicious():
+		return 2
+	case r.Conclusive():
+		return 1
+	}
+	return 0
 }
 
 func readObservation(h, digest string) (*savedObservation, error) {

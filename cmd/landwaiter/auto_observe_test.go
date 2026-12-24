@@ -115,6 +115,7 @@ func TestAutoObserveLeavesOtherThingsAlone(t *testing.T) {
 	a.refused(kept(t, a, "b", "https://x.example/a.sh", "x", "s", policy.Blocked))
 	a.refused(kept(t, a, "c", "https://x.example/a.sh", "x", "s", policy.Failed))
 	a.refused(kept(t, a, "d", "https://x.example/tool", "\x7fELF", "s", policy.Review))
+	a.refused(kept(t, a, "9", "https://x.example/release.tar.gz", "x", "s", policy.Review))
 	gone := kept(t, a, "e", "https://x.example/a.sh", "x", "s", policy.Review)
 	os.Remove(filepath.Join(a.home, "quarantine", strings.Repeat("e", 64)))
 	a.refused(gone)
@@ -178,6 +179,15 @@ func TestSavedObservationMustMatch(t *testing.T) {
 	}
 	if _, err := loadObservation(h, d); err != nil {
 		t.Errorf("an inconclusive run replaced a result: %v", err)
+	}
+	bad := &observe.Report{Digest: d, Findings: []analyze.Finding{{Title: "x", Severity: analyze.Critical}}}
+	for _, r := range []*observe.Report{bad, {Digest: d}, {Digest: d, Caveats: []string{"stalled"}}} {
+		if err := saveObservation(h, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := loadObservation(h, d); err != nil || !r.Suspicious() {
+		t.Errorf("a quiet run erased a suspicious one: %+v, %v", r, err)
 	}
 	other := "sha256:" + strings.Repeat("b", 64)
 	os.Rename(observationPath(h, d), observationPath(h, other))

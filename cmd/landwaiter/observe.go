@@ -64,7 +64,9 @@ func observeCmd(h string, args []string) (int, error) {
 	if err := saveObservation(h, r); err != nil {
 		return 1, err
 	}
-	if err := led.Log(observationEvent(r, label)); err != nil {
+	ev := observationEvent(r, label)
+	ev.Session = "user" // asked for by hand, so no agent is told
+	if err := led.Log(ev); err != nil {
 		return 1, err
 	}
 	if *asJSON {

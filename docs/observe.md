@@ -48,9 +48,11 @@ Set `"observe": true` in `~/.landwaiter/policy.json` and restart the gateway. Fr
 2. The item runs in the background. One runs at a time, and up to 16 can wait.
 3. The agent that asked for it is told the result with its next command. You see it in `landwaiter log` and `landwaiter report`.
 
+This helps you decide about a refused item. It does not find more malware, because items that the static rules approve are not run. Expect "no conclusion" for many install scripts: they stop when they are not root or do not recognise the system.
+
 No result lifts the refusal. Only you can approve the item.
 
-It is off by default because it runs code that landwaiter already finds doubtful, on your machine, without asking each time. A container is a strong barrier but not a perfect one. Items that are `BLOCKED` are never run automatically. Git repositories and compiled programs cannot be run at all.
+It is off by default because it runs code that landwaiter already finds doubtful, on your machine, without asking each time. A container is a strong barrier but not a perfect one. Items that are `BLOCKED` are never run automatically. Git repositories, compiled programs and archives from outside npm and PyPI are not run.
 
 It needs Docker and the gateway image, as above. Rebuild the image when you update landwaiter. If a run fails, the result is "no conclusion" and the cause is in `~/.landwaiter/gateway.log`.
 

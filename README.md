@@ -110,7 +110,7 @@ SUSPICIOUS  suspicious.sh
            > ~/.bashrc
 ```
 
-A quiet run never approves anything. You can also have this done [automatically](docs/observe.md#running-it-automatically) for everything that needs review. [How it works, and how malware can fool it](docs/observe.md)
+A quiet run never approves anything. You can also have this done [automatically](docs/observe.md#running-it-automatically) for items refused for review, so that you have more to go on. [How it works, and how malware can fool it](docs/observe.md)
 
 **When something turns out to be malware later**, landwaiter tells you and your next agent session. It looks up what it has already let through once a day. [Details](docs/configuration.md#the-daily-recheck)
 

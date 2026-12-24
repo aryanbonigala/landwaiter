@@ -189,15 +189,21 @@ func copyFile(dst, src string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), err
 }
 
-// Version changes when the sandbox does, so that old results are not reused.
+// judgeVersion changes when judge.go decides differently.
+const judgeVersion = "1"
+
+// Version changes when the sandbox or the rules do, so that old results are not
+// reused.
 func Version() string {
 	sum := sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole))
-	return hex.EncodeToString(sum[:6])
+	return image(sum) + "-" + judgeVersion
 }
+
+func image(sum [32]byte) string { return hex.EncodeToString(sum[:6]) }
 
 // build makes the sandbox image once per version.
 func build(ctx context.Context) (string, error) {
-	image := "landwaiter-observe:" + Version()
+	image := "landwaiter-observe:" + image(sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole)))
 	if _, err := docker(ctx, nil, "image", "inspect", "-f", "ok", image); err == nil {
 		return image, nil
 	}
