@@ -104,7 +104,91 @@ func (h Host) sessionStart(agent Agent, ev input, out io.Writer) error {
 	if err := h.setMark(ev.SessionID, time.Now()); err != nil {
 		return err
 	}
-	return emit(out, specific{Event: ev.Event, Context: intro})
+	ctxMsg := intro
+	if extra := h.recheckNotice(); extra != "" {
+		ctxMsg += " " + extra
+	}
+	return emit(out, specific{Event: ev.Event, Context: ctxMsg})
+}
+
+const recheckLead = " was downloaded earlier and is now reported as malware. Tell the user and suggest `landwaiter recheck`."
+
+// recheckNotice tells the agent about newly reported malware that has not been
+// shown yet. Labels go through safeLabel; advisories and other artifact text
+// are left out.
+func (h Host) recheckNotice() string {
+	l := ledger.Ledger{Dir: h.Home}
+	events, err := l.Events(time.Time{})
+	if err != nil {
+		return ""
+	}
+	seen := loadRecheckShown(h.Home)
+	var labels []string
+	for _, e := range events {
+		if e.Type != "recheck" {
+			continue
+		}
+		key := e.Digest + " " + e.Label
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		labels = append(labels, safeLabel(e.Label))
+	}
+	if len(labels) == 0 {
+		return ""
+	}
+	shown := labels
+	extra := 0
+	if len(shown) > 5 {
+		extra = len(shown) - 5
+		shown = shown[:5]
+	}
+	var b strings.Builder
+	for i, lab := range shown {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(lab)
+		b.WriteString(recheckLead)
+	}
+	if extra > 0 {
+		fmt.Fprintf(&b, " %d more packages were downloaded earlier and are now reported as malware.", extra)
+	}
+	_ = saveRecheckShown(h.Home, seen)
+	return b.String()
+}
+
+func recheckShownPath(home string) string {
+	return filepath.Join(home, "recheck-shown.json")
+}
+
+func loadRecheckShown(home string) map[string]bool {
+	seen := map[string]bool{}
+	b, err := os.ReadFile(recheckShownPath(home))
+	if err != nil {
+		return seen
+	}
+	var keys []string
+	if json.Unmarshal(b, &keys) != nil {
+		return seen
+	}
+	for _, k := range keys {
+		seen[k] = true
+	}
+	return seen
+}
+
+func saveRecheckShown(home string, seen map[string]bool) error {
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
+		keys = append(keys, k)
+	}
+	b, err := json.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(recheckShownPath(home), append(b, '\n'), 0o600)
 }
 
 func (h Host) preTool(agent Agent, ev input, out io.Writer) error {

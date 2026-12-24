@@ -93,6 +93,32 @@ func TestLoadRejectsMistakes(t *testing.T) {
 	}
 }
 
+func TestRecheckDefaultsOn(t *testing.T) {
+	if !Default().Recheck {
+		t.Fatal("default policy has recheck off")
+	}
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	p, err := Load(missing)
+	if err != nil || !p.Recheck {
+		t.Fatalf("missing file: %+v %v", p, err)
+	}
+	f := filepath.Join(t.TempDir(), "p.json")
+	if err := os.WriteFile(f, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Load(f)
+	if err != nil || !p.Recheck {
+		t.Fatalf("empty policy: %+v %v", p, err)
+	}
+	if err := os.WriteFile(f, []byte(`{"recheck":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Load(f)
+	if err != nil || p.Recheck {
+		t.Fatalf("recheck false: %+v %v", p, err)
+	}
+}
+
 func TestTrusts(t *testing.T) {
 	p := Policy{TrustedSources: []string{"github.com/me/"}}
 	for path, want := range map[string]bool{"/me/repo": true, "/ME/repo": true, "/me-too/repo": false, "/other/me/": false, "/me/../evil/x": false, "/me/%2e%2e/evil": false} {
