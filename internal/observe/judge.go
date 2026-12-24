@@ -30,9 +30,9 @@ const (
 var decoys = []string{".ssh/id_ed25519", ".aws/credentials", ".npmrc", ".netrc", ".git-credentials", ".docker/config.json", ".kube/config",
 	".config/gh/hosts.yml", ".config/solana/id.json", ".claude/.credentials.json", ".bash_history"}
 
-// autorun are places in a home directory whose contents run later.
 var shellProfiles = []string{".bashrc", ".profile", ".bash_profile", ".zshrc", ".zprofile"}
 
+// autorun are places in a home directory whose contents run later.
 var autorun = append(slices.Clone(shellProfiles), ".gitconfig", ".ssh/", ".config/autostart/",
 	".config/systemd/", ".claude/", ".codex/", ".cursor/", ".vscode/")
 

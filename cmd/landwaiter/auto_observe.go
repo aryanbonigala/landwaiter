@@ -104,7 +104,7 @@ func (a *autoObserver) installs(service context.Context) func(context.Context, a
 		if !runnable(ref.Kind, o.Kind) {
 			return nil, nil
 		}
-		if s, err := readObservation(a.home, ref.Digest); err == nil && (s.Sandbox == observe.Version() || s.Report.Suspicious()) {
+		if s, err := readObservation(a.home, ref.Digest); err == nil && s.Sandbox == observe.Version() {
 			return s.Report.Findings, nil
 		}
 		t, err := a.start(service, o)
@@ -261,10 +261,11 @@ func observationPath(h, digest string) string {
 }
 
 // saveObservation keeps the result that says most. Software can behave on a
-// second run, so nothing replaces a suspicious result except another one.
+// second run, so nothing replaces a suspicious result except another one, or a
+// run under newer rules.
 func saveObservation(h string, r *observe.Report) error {
 	p := observationPath(h, r.Digest)
-	if old, err := readObservation(h, r.Digest); err == nil && rank(old.Report) > rank(r) {
+	if old, err := readObservation(h, r.Digest); err == nil && old.Sandbox == observe.Version() && rank(old.Report) > rank(r) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
