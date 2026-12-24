@@ -163,6 +163,9 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	ref.Source = sourceURL(scheme, host, r.URL)
 	unnamed := ref.Kind == artifact.File && matchHost(name, registryHosts)
 	rec, spool, err := g.investigate(r.Context(), ref, unnamed, body, resp.ContentLength, resp.Header.Get("Last-Modified"))
+	if err != nil && r.Context().Err() != nil {
+		return // nobody is left to tell
+	}
 	if err != nil {
 		g.log(ledger.Event{Session: session(r.Context()), Type: "decision", Verdict: policy.Failed, Label: ref.Label(), Reasons: []string{"download could not be inspected"}})
 		g.Log.Printf("investigate %s: %v", ref.Source, err)
@@ -239,7 +242,7 @@ func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, unnamed boo
 	cached := g.static(ctx, &ev, func() *artifact.Contents {
 		return artifact.Open(f, n, path.Base(ref.Source), artifact.DefaultLimits)
 	})
-	rec, err := g.decide(ctx, &ev, intelDone, start, cached)
+	rec, err := g.decide(ctx, &ev, f.Name(), intelDone, start, cached)
 	if err != nil {
 		return fail(err)
 	}
@@ -307,7 +310,7 @@ func (g *Gateway) static(ctx context.Context, ev *policy.Evidence, open func() *
 	return false
 }
 
-func (g *Gateway) decide(ctx context.Context, ev *policy.Evidence, ch <-chan intelResult, start time.Time, cached bool) (*ledger.Record, error) {
+func (g *Gateway) decide(ctx context.Context, ev *policy.Evidence, file string, ch <-chan intelResult, start time.Time, cached bool) (*ledger.Record, error) {
 	in := <-ch
 	ev.Intel = in.rep
 	if in.err != nil {
@@ -323,7 +326,19 @@ func (g *Gateway) decide(ctx context.Context, ev *policy.Evidence, ch <-chan int
 		return nil, fmt.Errorf("approvals: %w", err)
 	}
 	ev.Human = human
-	rec := &ledger.Record{Session: session(ctx), Time: time.Now().UTC(), Evidence: *ev, Decision: g.Policy.Evaluate(*ev),
+	d := g.Policy.Evaluate(*ev)
+	if g.OnInstall != nil && file != "" && human == nil && ev.Static.RunsOnInstall && d.Verdict == policy.Approved {
+		ev.Observed, err = g.OnInstall(ctx, ev.Ref, file)
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // the client gave up; its next try gets the answer
+		}
+		if err != nil {
+			g.Log.Printf("sandbox for %s: %v", ev.Ref.Label(), err)
+			ev.Failures = append(ev.Failures, "it runs code during installation, and the sandbox that should try it first did not work")
+		}
+		d = g.Policy.Evaluate(*ev)
+	}
+	rec := &ledger.Record{Session: session(ctx), Time: time.Now().UTC(), Evidence: *ev, Decision: d,
 		Millis: time.Since(start).Milliseconds(), Cached: cached}
 	return rec, g.Ledger.Save(*rec)
 }

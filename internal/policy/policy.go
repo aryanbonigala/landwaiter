@@ -52,6 +52,10 @@ type Policy struct {
 	// Observe runs downloads that need review in a sandbox, in managed mode.
 	// Default false, because it executes them. Ignored in enforced mode.
 	Observe bool `json:"observe"`
+	// ObserveInstalls holds an otherwise approved download that runs code during
+	// installation until it has been run in a sandbox, in managed mode. Default
+	// false. Ignored in enforced mode.
+	ObserveInstalls bool `json:"observe_installs"`
 }
 
 // Default is used when no policy file exists.
@@ -95,14 +99,16 @@ func (p Policy) Trusts(host, path string) bool {
 
 // Evidence is everything known about an artifact.
 type Evidence struct {
-	Ref      artifact.Ref   `json:"artifact"`
-	Static   analyze.Result `json:"static"`
-	Intel    *intel.Report  `json:"intelligence,omitempty"`
-	Failures []string       `json:"failures,omitempty"` // required checks that did not complete
-	Opaque   bool           `json:"opaque,omitempty"`
-	AgeHours float64        `json:"age_hours,omitempty"` // zero if unknown
-	Human    *HumanDecision `json:"human_decision,omitempty"`
-	Skipped  []string       `json:"not_performed"` // checks this version does not do
+	Ref    artifact.Ref   `json:"artifact"`
+	Static analyze.Result `json:"static"`
+	Intel  *intel.Report  `json:"intelligence,omitempty"`
+	// Observed is what it did in a sandbox before it was approved.
+	Observed []analyze.Finding `json:"observed,omitempty"`
+	Failures []string          `json:"failures,omitempty"` // required checks that did not complete
+	Opaque   bool              `json:"opaque,omitempty"`
+	AgeHours float64           `json:"age_hours,omitempty"` // zero if unknown
+	Human    *HumanDecision    `json:"human_decision,omitempty"`
+	Skipped  []string          `json:"not_performed"` // checks this version does not do
 }
 
 // HumanDecision is an approval recorded by the user for exact bytes.
@@ -135,6 +141,15 @@ func (p Policy) Evaluate(ev Evidence) Decision {
 			block = append(block, f.Title)
 		case f.Severity >= analyze.High:
 			review = append(review, f.Title)
+		}
+	}
+	for _, f := range ev.Observed {
+		why := "when run in a sandbox, it " + f.Title
+		switch {
+		case f.Severity >= analyze.Critical:
+			block = append(block, why)
+		case f.Severity >= analyze.High:
+			review = append(review, why)
 		}
 	}
 	if len(block) > 0 {

@@ -195,3 +195,89 @@ func TestSavedObservationMustMatch(t *testing.T) {
 		t.Error("accepted a result for other bytes")
 	}
 }
+
+// incoming is a download as the gateway holds it before a decision.
+func incoming(t *testing.T, a *autoObserver, n string) (artifact.Ref, string) {
+	t.Helper()
+	f := filepath.Join(a.home, "quarantine", "incoming-"+n)
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return artifact.Ref{Kind: artifact.NPM, Source: "https://registry.npmjs.org/x/-/x-1.0.0.tgz", Digest: "sha256:" + strings.Repeat(n, 64)}, f
+}
+
+func TestStrictRunOutlivesTheClient(t *testing.T) {
+	runs, release := 0, make(chan struct{})
+	a := observer(t, func(_ context.Context, o observe.Options) (*observe.Report, error) {
+		runs++
+		<-release
+		if _, err := os.Stat(o.File); err != nil {
+			return nil, err
+		}
+		return &observe.Report{Digest: o.Digest, Findings: []analyze.Finding{{Title: "t", Severity: analyze.Critical}}}, nil
+	})
+	check := a.installs(t.Context())
+	ref, f := incoming(t, a, "a")
+	impatient, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := check(impatient, ref, f); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v", err)
+	}
+	os.Remove(f) // the gateway drops the file with the request
+	ref, f = incoming(t, a, "a")
+	time.AfterFunc(20*time.Millisecond, func() { close(release) })
+	got, err := check(t.Context(), ref, f)
+	if err != nil || len(got) != 1 || runs != 1 {
+		t.Fatalf("%d findings, %v, %d runs", len(got), err, runs)
+	}
+	// Known from now on.
+	if got, err = check(t.Context(), ref, f); err != nil || len(got) != 1 || runs != 1 {
+		t.Fatalf("again: %d findings, %v, %d runs", len(got), err, runs)
+	}
+	a.running.Wait()
+	if left, _ := os.ReadDir(filepath.Join(a.home, "tmp")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestStrictFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		run  func(context.Context, observe.Options) (*observe.Report, error)
+		fail bool
+	}{
+		"sandbox broken": {func(context.Context, observe.Options) (*observe.Report, error) { return nil, errors.New("no docker") }, true},
+		"panic":          {func(context.Context, observe.Options) (*observe.Report, error) { panic("x") }, true},
+		"other system":   {func(context.Context, observe.Options) (*observe.Report, error) { return nil, observe.ErrNeeds }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := observer(t, tc.run)
+			ref, f := incoming(t, a, "a")
+			if got, err := a.installs(t.Context())(t.Context(), ref, f); (err != nil) != tc.fail || len(got) != 0 {
+				t.Errorf("got %v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestNewerRulesReplaceASuspiciousResult(t *testing.T) {
+	a := observer(t, nil)
+	d := "sha256:" + strings.Repeat("a", 64)
+	bad := &observe.Report{Digest: d, Findings: []analyze.Finding{{Title: "x", Severity: analyze.High}}}
+	if err := saveObservation(a.home, bad); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(a.home, "observations", strings.Repeat("a", 64)+".json")
+	b, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte(strings.Replace(string(b), observe.Version(), "older", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveObservation(a.home, &observe.Report{Digest: d}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := readObservation(a.home, d); err != nil || s.Report.Suspicious() {
+		t.Errorf("an outdated verdict stayed: %v", err)
+	}
+}

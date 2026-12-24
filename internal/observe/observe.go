@@ -77,6 +77,10 @@ type Options struct {
 	EnvFor  func(proxy, caDir, cacheDir string) []string
 }
 
+// ErrNeeds means that the artifact was not run because its dependencies could
+// not be installed here, for example because it is for another system.
+var ErrNeeds = errors.New("could not fetch what the artifact needs, so it was not run")
+
 var reName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,200}$`)
 
 // Run observes one artifact.
@@ -107,7 +111,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		return nil, err
 	}
 	if err := prepare(ctx, o, dir, name, image); err != nil {
-		return nil, fmt.Errorf("could not fetch what the artifact needs, so it was not run: %w", err)
+		return nil, err
 	}
 
 	var id [6]byte
@@ -166,7 +170,7 @@ func prepare(ctx context.Context, o Options, dir, name, image string) error {
 		return o.EnvFor(strings.Replace(proxy, "//", "//observe:x@", 1), caDir, cacheDir)
 	})
 	if err == nil && code != 0 {
-		err = fmt.Errorf("%s exited with %d", cmd[0], code)
+		err = fmt.Errorf("%w: %s exited with %d", ErrNeeds, cmd[0], code)
 	}
 	return err
 }
@@ -190,7 +194,7 @@ func copyFile(dst, src string) (string, error) {
 }
 
 // judgeVersion changes when judge.go decides differently.
-const judgeVersion = "1"
+const judgeVersion = "2"
 
 // Version changes when the sandbox or the rules do, so that old results are not
 // reused.
@@ -200,6 +204,12 @@ func Version() string {
 }
 
 func image(sum [32]byte) string { return hex.EncodeToString(sum[:6]) }
+
+// Prepare builds the sandbox image ahead of the first run.
+func Prepare(ctx context.Context) error {
+	_, err := build(ctx)
+	return err
+}
 
 // build makes the sandbox image once per version.
 func build(ctx context.Context) (string, error) {

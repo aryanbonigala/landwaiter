@@ -39,6 +39,16 @@ type autoObserver struct {
 
 	mu      sync.Mutex
 	waiting map[string][]string // digest to the sessions to tell
+	trials  map[string]*trial   // by digest, while they run
+	slots   chan struct{}
+	running sync.WaitGroup
+}
+
+// trial is a sandbox run that a client waits for.
+type trial struct {
+	done   chan struct{}
+	report *observe.Report
+	err    error
 }
 
 type job struct {
@@ -47,7 +57,8 @@ type job struct {
 }
 
 func newAutoObserver(h string, led *ledger.Ledger, lg *log.Logger) *autoObserver {
-	return &autoObserver{home: h, led: led, log: lg, run: observe.Run, queue: make(chan job, observeQueue), done: make(chan struct{}), waiting: map[string][]string{}}
+	return &autoObserver{home: h, led: led, log: lg, run: observe.Run, queue: make(chan job, observeQueue), done: make(chan struct{}), waiting: map[string][]string{},
+		trials: map[string]*trial{}, slots: make(chan struct{}, 2)}
 }
 
 // refused is called after a download was refused and its file was kept.
@@ -81,6 +92,89 @@ func (a *autoObserver) refused(rec *ledger.Record) {
 	a.tell(ledger.Event{Type: "observing", Label: label, Digest: d}, rec.Session)
 }
 
+// installs returns a gateway hook that runs a file before it is approved.
+// Package managers give up on a silent download and ask again, so the run
+// belongs to the gateway and not to the request that started it.
+func (a *autoObserver) installs(service context.Context) func(context.Context, artifact.Ref, string) ([]analyze.Finding, error) {
+	return func(ctx context.Context, ref artifact.Ref, file string) ([]analyze.Finding, error) {
+		o := observe.Options{Home: a.home, Gateway: gatewayImage, Step: observeStep, Log: io.Discard, EnvFor: proxyEnv}
+		if err := refTarget(ref, file, &o); err != nil {
+			return nil, err
+		}
+		if !runnable(ref.Kind, o.Kind) {
+			return nil, nil
+		}
+		if s, err := readObservation(a.home, ref.Digest); err == nil && s.Sandbox == observe.Version() {
+			return s.Report.Findings, nil
+		}
+		t, err := a.start(service, o)
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-t.done:
+		}
+		if t.err != nil {
+			return nil, t.err
+		}
+		return t.report.Findings, nil
+	}
+}
+
+// start begins a trial, or joins the one that is running for the same bytes.
+func (a *autoObserver) start(service context.Context, o observe.Options) (*trial, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t, ok := a.trials[o.Digest]; ok {
+		return t, nil
+	}
+	// The request's own file goes away with the request.
+	held := filepath.Join(a.home, "tmp", "trial-"+strings.TrimPrefix(o.Digest, "sha256:"))
+	os.Remove(held)
+	if err := os.Link(o.File, held); err != nil {
+		return nil, err
+	}
+	o.File = held
+	t := &trial{done: make(chan struct{}), err: errors.New("the sandbox run crashed")}
+	a.trials[o.Digest] = t
+	a.running.Add(1)
+	go func() {
+		defer a.running.Done()
+		defer func() {
+			if p := recover(); p != nil {
+				a.log.Printf("observe: panic while running %s", o.Digest)
+			}
+			os.Remove(held)
+			a.mu.Lock()
+			delete(a.trials, o.Digest)
+			a.mu.Unlock()
+			close(t.done)
+		}()
+		select {
+		case a.slots <- struct{}{}:
+			defer func() { <-a.slots }()
+		case <-service.Done():
+			t.err = service.Err()
+			return
+		}
+		ctx, cancel := context.WithTimeout(service, observeLimit)
+		defer cancel()
+		r, err := a.run(ctx, o)
+		if errors.Is(err, observe.ErrNeeds) {
+			// Common for honest packages, such as those for another system.
+			a.log.Printf("observe %s: %v", o.Digest, err)
+			r, err = &observe.Report{Subject: o.Name, Digest: o.Digest, Caveats: []string{"what it needs could not be installed in the sandbox, so it was not run"}}, nil
+		}
+		if err == nil {
+			err = saveObservation(a.home, r)
+		}
+		t.report, t.err = r, err
+	}()
+	return t, nil
+}
+
 // runnable leaves out repositories, programs, and archives that are not known
 // to be packages.
 func runnable(ref artifact.Kind, k observe.Kind) bool {
@@ -96,7 +190,10 @@ func (a *autoObserver) tell(e ledger.Event, session string) {
 
 // loop works through the queue until ctx ends.
 func (a *autoObserver) loop(ctx context.Context) {
-	defer close(a.done)
+	defer func() {
+		a.running.Wait()
+		close(a.done)
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -164,10 +261,11 @@ func observationPath(h, digest string) string {
 }
 
 // saveObservation keeps the result that says most. Software can behave on a
-// second run, so nothing replaces a suspicious result except another one.
+// second run, so nothing replaces a suspicious result except another one, or a
+// run under newer rules.
 func saveObservation(h string, r *observe.Report) error {
 	p := observationPath(h, r.Digest)
-	if old, err := readObservation(h, r.Digest); err == nil && rank(old.Report) > rank(r) {
+	if old, err := readObservation(h, r.Digest); err == nil && old.Sandbox == observe.Version() && rank(old.Report) > rank(r) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

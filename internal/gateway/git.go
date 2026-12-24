@@ -215,7 +215,7 @@ func (g *Gateway) inspectGit(ctx context.Context, scheme, host, repo, auth strin
 		if openErr != nil {
 			return nil, openErr
 		}
-		rec, err := g.decide(ctx, &ev, g.lookup(ctx, ev.Ref), start, cached)
+		rec, err := g.decide(ctx, &ev, "", g.lookup(ctx, ev.Ref), start, cached)
 		if err != nil {
 			return nil, err
 		}

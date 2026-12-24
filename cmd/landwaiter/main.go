@@ -29,6 +29,7 @@ import (
 	"github.com/aryanbonigala/landwaiter/internal/gateway"
 	"github.com/aryanbonigala/landwaiter/internal/hook"
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
+	"github.com/aryanbonigala/landwaiter/internal/observe"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
 )
 
@@ -176,9 +177,19 @@ func serve(h string, args []string) error {
 	lg.Printf("gateway listening on %s (enforced=%v)", l.Addr(), *enforced)
 	startBackgroundRecheck(ctx, h, pol, *enforced, wallClock{}, lg)
 	g := gateway.New(authority, led, pol, *enforced, lg)
-	if pol.Observe && !*enforced {
+	if (pol.Observe || pol.ObserveInstalls) && !*enforced {
 		o := newAutoObserver(h, led, lg)
-		g.OnRefused = o.refused
+		if pol.Observe {
+			g.OnRefused = o.refused
+		}
+		if pol.ObserveInstalls {
+			g.OnInstall = o.installs(ctx)
+		}
+		go func() {
+			if err := observe.Prepare(ctx); err != nil {
+				lg.Printf("observe: the sandbox is not ready: %v", err)
+			}
+		}()
 		go o.loop(ctx)
 		defer func() { // let a running container be removed
 			cancel()

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aryanbonigala/landwaiter/internal/analyze"
+	"github.com/aryanbonigala/landwaiter/internal/artifact"
 	"github.com/aryanbonigala/landwaiter/internal/ca"
 	"github.com/aryanbonigala/landwaiter/internal/intel"
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
@@ -38,6 +40,10 @@ type Gateway struct {
 	Log      *log.Logger
 	// OnRefused, if set, is told about each refused file once it is kept.
 	OnRefused func(*ledger.Record)
+	// OnInstall, if set, runs a file that is about to be approved and executes
+	// code during installation. What it returns is added to the evidence. An
+	// error is a failed check. It may outlast ctx, which is the client's.
+	OnInstall func(ctx context.Context, ref artifact.Ref, file string) ([]analyze.Finding, error)
 
 	transport *http.Transport
 	// quarantineURL redirects the inspecting git in tests.
