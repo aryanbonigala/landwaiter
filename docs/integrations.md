@@ -21,6 +21,7 @@ What each integration does, and what has actually been tried. Last checked 24 De
 - **Homebrew, Docker, apt and similar** are not inspected. The agent is told.
 - **Claude Code's own sandbox** uses its own proxy. Using both together has not been tested.
 - **Existing files**: package-manager caches from before are not reused, but a pnpm store is.
+- **wget on Debian 13 and Ubuntu 26.04** needs its certificate setting in a file. Landwaiter supplies one unless you have your own `~/.wgetrc`; then wget downloads fail until you add `ca_certificate = ~/.landwaiter/ca/ca-bundle.pem` with the full path. In enforced mode, use curl.
 - `sudo` drops the settings, so `sudo npm install` is refused.
 
 ## Facts about hooks worth knowing

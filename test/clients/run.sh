@@ -8,6 +8,7 @@ set -u
 lw=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 need=${2:-}
 export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+unset WGETRC PIPX_HOME PIPX_BIN_DIR CARGO_HOME
 export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 # a keychain helper would wait for an answer
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 export LANDWAITER_HOME=$tmp/state LANDWAITER_ADDR=127.0.0.1:${PORT:-47793}
@@ -75,8 +76,8 @@ check pip3 pypi:idna@3.7 'python3 -m venv v && v/bin/pip install idna==3.7'
 check uv pypi:idna@3.7 'uv venv -q v && VIRTUAL_ENV=v uv pip install idna==3.7'
 check pipx pypi:pycowsay@0.0.0.2 'pipx install pycowsay==0.0.0.2'
 check poetry pypi:idna@3.7 'poetry config virtualenvs.in-project true && poetry add idna==3.7'
-check cargo cargo:itoa@1.0.11 'cargo add itoa@=1.0.11 && cargo fetch'
+check cargo crates.io:itoa@1.0.11 'cargo add itoa@=1.0.11 && cargo fetch'
 check git github.com/github/gitignore 'git clone --depth 1 https://github.com/github/gitignore x'
 check curl raw.githubusercontent.com 'curl -fsSLO https://raw.githubusercontent.com/github/gitignore/main/Go.gitignore'
-check wget raw.githubusercontent.com 'wget -q https://raw.githubusercontent.com/github/gitignore/main/Go.gitignore'
+check wget raw.githubusercontent.com 'wget -nv https://raw.githubusercontent.com/github/gitignore/main/Go.gitignore'
 exit $fail

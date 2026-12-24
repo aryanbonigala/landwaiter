@@ -51,6 +51,7 @@ jobs:
       - run: test/enforced/run.sh dist/landwaiter-linux-amd64
   clients:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}

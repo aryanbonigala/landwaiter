@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -19,6 +21,25 @@ func TestParseOne(t *testing.T) {
 		if got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestWgetEnvLeavesUserSettingsAlone(t *testing.T) {
+	h, home := t.TempDir(), t.TempDir()
+	os.Mkdir(filepath.Join(h, "ca"), 0o700)
+	t.Setenv("HOME", home)
+	t.Setenv("WGETRC", "")
+	if got := wgetEnv(h); len(got) != 1 {
+		t.Errorf("no settings: got %v", got)
+	}
+	os.WriteFile(filepath.Join(home, ".wgetrc"), nil, 0o600)
+	if got := wgetEnv(h); got != nil {
+		t.Errorf("own ~/.wgetrc: got %v", got)
+	}
+	os.Remove(filepath.Join(home, ".wgetrc"))
+	t.Setenv("WGETRC", "/mine")
+	if got := wgetEnv(h); got != nil {
+		t.Errorf("own WGETRC: got %v", got)
 	}
 }
 

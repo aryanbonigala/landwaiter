@@ -290,7 +290,26 @@ func localEnv(h, session string) ([]string, error) {
 	if session != "" {
 		env = append(env, noProxyLogin(os.Getenv("GIT_CONFIG_COUNT"))...)
 	}
-	return env, nil
+	return append(env, wgetEnv(h)...), nil
+}
+
+// wgetEnv points wget at the certificates through a settings file, because the
+// GnuTLS build that recent Debian and Ubuntu ship ignores SSL_CERT_FILE. The file
+// replaces the user's own, so it is not used if there is one.
+func wgetEnv(h string) []string {
+	if os.Getenv("WGETRC") != "" {
+		return nil
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if _, err := os.Stat(filepath.Join(home, ".wgetrc")); err == nil {
+			return nil
+		}
+	}
+	rc := filepath.Join(h, "ca", "wgetrc")
+	if err := os.WriteFile(rc, []byte("ca_certificate = "+filepath.Join(h, "ca", "ca-bundle.pem")+"\n"), 0o644); err != nil {
+		return nil // wget then refuses the gateway's certificate, which is safe
+	}
+	return []string{"WGETRC=" + rc}
 }
 
 // noProxyLogin stops git from saving the session label in the proxy address as
