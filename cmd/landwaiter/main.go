@@ -43,6 +43,7 @@ Usage:
   landwaiter scan [--json|--sarif] FILE inspect a local archive or script offline
   landwaiter log [-n N]                 show recent decisions
   landwaiter report [--json|--sarif] DIGEST
+  landwaiter recheck [--json]           re-check given packages against OSV
   landwaiter approve DIGEST [REASON]    permit exactly these bytes
   landwaiter revoke DIGEST
   landwaiter init codex [--write]       set up OpenAI Codex
@@ -114,6 +115,8 @@ func run(args []string) (int, error) {
 		return 0, showLog(h, args)
 	case "report":
 		return 0, report(h, args)
+	case "recheck":
+		return recheck(h, args)
 	case "approve", "revoke":
 		return 0, approve(h, cmd, args)
 	case "init":
@@ -167,6 +170,7 @@ func serve(h string, args []string) error {
 	defer cancel()
 	lg := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
 	lg.Printf("gateway listening on %s (enforced=%v)", l.Addr(), *enforced)
+	startBackgroundRecheck(ctx, h, pol, *enforced, wallClock{}, lg)
 	return gateway.New(authority, led, pol, *enforced, lg).Serve(ctx, l)
 }
 

@@ -2,7 +2,7 @@
 
 In order of expected value. Nothing here exists yet.
 
-1. **Watch what is already installed.** Re-check past approvals against new malware reports and say which projects are affected.
+1. **Watch what is already installed.** In managed mode the gateway rechecks past downloads daily. Next: say which projects are affected.
 2. **Behavioural detonation.** Run install steps of uncertain packages in a throwaway enforced container with decoy credentials, and use what happens as evidence. This is the main answer to the malware the static rules miss.
 3. **Better static detection.** Data flow for JavaScript and Python in place of proximity, and an optional sandboxed GuardDog or YARA-X engine.
 4. **Release differences.** Compare a new version with the last approved one, which is how most account takeovers show up.

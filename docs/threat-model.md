@@ -64,7 +64,7 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Compiled code, model weights, pickles, notebooks | **Not covered.** A direct download of a compiled program needs review |
 | Container images, Homebrew, system packages | **Not covered** in managed mode. Unreachable in enforced mode by default |
 | Web pages read by the agent's own tools, MCP traffic | **Not covered** |
-| Newly reported malware that is already installed | **Not covered** yet: there is no re-check or alert |
+| Newly reported malware that is already installed | In managed mode the gateway rechecks past downloads daily and the next session is told. `landwaiter recheck` can also be run by hand. Enforced mode does not recheck automatically |
 
 ## Residual risks in enforced mode
 

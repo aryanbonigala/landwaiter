@@ -46,11 +46,14 @@ type Policy struct {
 	ReviewVulnerable bool `json:"review_vulnerable"`
 	// MaxGitTips bounds how many branch and tag tips one fetch may request.
 	MaxGitTips int `json:"max_git_tips"`
+	// Recheck looks up previously given packages in the background in managed
+	// mode. Default true. Ignored in enforced mode.
+	Recheck bool `json:"recheck"`
 }
 
 // Default is used when no policy file exists.
 func Default() Policy {
-	return Policy{IntelRequired: true, FreshHours: 48, MaxGitTips: 64}
+	return Policy{IntelRequired: true, FreshHours: 48, MaxGitTips: 64, Recheck: true}
 }
 
 // Load reads a policy file. A missing file means Default. A file that cannot

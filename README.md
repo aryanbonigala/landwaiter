@@ -115,6 +115,10 @@ landwaiter approve sha256:… "read it, it is fine"
 
 Known malware cannot be approved.
 
+### When something turns out to be malware later
+
+In managed mode the running gateway looks up, in OSV, each package this machine has already been given: shortly after start if the last complete recheck is more than 24 hours old, then every 24 hours. You can also run `landwaiter recheck` yourself. It reports any that are now known malware, with the date they were approved, the digest and the advisory. It knows what was downloaded, not where it is installed. Git repositories, URLs and ordinary files are not looked up. A lookup that fails is listed as not checked. A run in which some lookups failed is retried after an hour and is not treated as complete. The command exits with 1 if it finds malware and 2 if it could not check everything. Newly found malware is logged, and the next agent session is told. Set `recheck` to `false` in the policy to turn the automatic lookup off. Enforced mode does not run it.
+
 ## How well it works
 
 Measured on 23 December 2026 with samples that were not used to write the rules. Method, limits and how to reproduce it: [bench/RESULTS.md](bench/RESULTS.md).
@@ -141,7 +145,7 @@ The [threat model](docs/threat-model.md) lists all of this against each threat.
 
 ## Privacy
 
-Everything runs on your machine. The only thing sent out is the **name and version** of public packages, to osv.dev. File contents, paths and repository names are not sent. There is no telemetry and no account. To run without the lookup, see [configuration](docs/configuration.md).
+Everything runs on your machine. The only thing sent out is the **name and version** of public packages, to osv.dev. In managed mode that lookup also runs daily for packages already given. File contents, paths and repository names are not sent. There is no telemetry and no account. To run without the lookup, see [configuration](docs/configuration.md).
 
 The gateway reads HTTPS traffic from shell commands to known download hosts, using a certificate authority created on your machine. It is never added to your system or browser trust store. [Details and risks](docs/architecture.md#the-local-certificate-authority).
 
