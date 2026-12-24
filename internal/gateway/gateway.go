@@ -36,6 +36,8 @@ type Gateway struct {
 	// Enforced turns on default-deny egress for a confined agent.
 	Enforced bool
 	Log      *log.Logger
+	// OnRefused, if set, is told about each refused file once it is kept.
+	OnRefused func(*ledger.Record)
 
 	transport *http.Transport
 	// quarantineURL redirects the inspecting git in tests.

@@ -40,6 +40,22 @@ A quiet run is weak evidence, which is why it never approves anything. Software 
 
 Three checks guard the recording itself. Before each run the sandbox reads a file and must find that read in the trace, and sends a decoy and must find it in the network record. And decoys belong to another user, so the artifact cannot reset their access times.
 
+## Running it automatically
+
+Set `"observe": true` in `~/.landwaiter/policy.json` and restart the gateway. From then on, every download that is refused with `REVIEW_REQUIRED` is also run in the sandbox:
+
+1. The download is refused at once, as usual. Nothing waits for the sandbox.
+2. The item runs in the background. One runs at a time, and up to 16 can wait.
+3. The agent that asked for it is told the result with its next command. You see it in `landwaiter log` and `landwaiter report`.
+
+This helps you decide about a refused item. It does not find more malware, because items that the static rules approve are not run. Expect "no conclusion" for many install scripts: they stop when they are not root or do not recognise the system.
+
+No result lifts the refusal. Only you can approve the item.
+
+It is off by default because it runs code that landwaiter already finds doubtful, on your machine, without asking each time. A container is a strong barrier but not a perfect one. Items that are `BLOCKED` are never run automatically. Git repositories, compiled programs and archives from outside npm and PyPI are not run.
+
+It needs Docker and the gateway image, as above. Rebuild the image when you update landwaiter. If a run fails, the result is "no conclusion" and the cause is in `~/.landwaiter/gateway.log`.
+
 ## What has been tested
 
 - `test/observe/run.py` runs 36 harmless fixtures, in CI on Linux and by hand on macOS. They read decoys directly, through links, after moving them and from detached processes; send them by HTTPS, DNS and raw sockets; plant hooks; delete files; attack the tracer; forge output; flood the log; and stall.

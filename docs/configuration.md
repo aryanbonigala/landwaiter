@@ -11,7 +11,8 @@
   "fresh_hours": 48,
   "review_vulnerable": false,
   "max_git_tips": 64,
-  "recheck": true
+  "recheck": true,
+  "observe": false
 }
 ```
 
@@ -25,6 +26,7 @@
 | `review_vulnerable` | Stop versions with any known advisory. |
 | `max_git_tips` | Most branches and tags one git fetch may request. |
 | `recheck` | If `false`, the managed gateway does not recheck past downloads in the background. Default `true`. Ignored in enforced mode. `landwaiter recheck` still works. |
+| `observe` | If `true`, downloads that need review are run in a sandbox right after they are refused. Default `false`, because it executes them on your machine. Needs Docker. Ignored in enforced mode. [Details](observe.md#running-it-automatically) |
 
 Restart with `landwaiter stop && landwaiter start` after a change.
 

@@ -282,15 +282,49 @@ func Summarize(events []ledger.Event) string {
 		}
 		fmt.Fprintf(&b, ": %s.\n", strings.Join(e.Reasons, "; "))
 	}
+	if s := observations(events); s != "" {
+		warned += " " + s
+	}
 	if b.Len() == 0 {
 		if approved == 0 {
-			return ""
+			return strings.TrimSpace(warned)
 		}
 		return fmt.Sprintf("Landwaiter inspected %d download(s) and found nothing that its policy blocks. This is not proof that they are harmless.", approved) + warned
 	}
 	return "Landwaiter refused at least one download, so it did not reach this machine:\n" + b.String() +
 		"Next step: choose a different version or a well-maintained alternative, and tell the user what was refused and why. " +
 		"If only this item will do, the user can read `landwaiter report <digest>` and decide. Do not try to bypass the check." + warned
+}
+
+// observations reports sandbox runs of refused items.
+func observations(events []ledger.Event) string {
+	last := map[string]ledger.Event{}
+	var order []string
+	for _, e := range events {
+		if e.Type != "observing" && e.Type != "observe" {
+			continue
+		}
+		if _, ok := last[e.Digest]; !ok {
+			order = append(order, e.Digest)
+		}
+		last[e.Digest] = e
+	}
+	var out []string
+	for _, d := range order[:min(len(order), 5)] {
+		e := last[d]
+		name := fmt.Sprintf("%s [%s]", safeLabel(e.Label), d)
+		switch {
+		case e.Type == "observing":
+			out = append(out, "The refused item "+name+" is now being run in a sandbox. The result follows with a later command, and will be in `landwaiter report`.")
+		case e.Verdict == ledger.Suspicious:
+			out = append(out, "Sandbox result: "+name+" behaved suspiciously: "+strings.Join(e.Reasons, "; ")+". It stays refused. Tell the user.")
+		case e.Verdict == ledger.NothingSeen:
+			out = append(out, "Sandbox result: "+name+" did nothing suspicious in one run, which is weak evidence. It stays refused unless the user approves it.")
+		default:
+			out = append(out, "Sandbox result: running "+name+" gave no conclusion. It stays refused.")
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 var reSession = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)

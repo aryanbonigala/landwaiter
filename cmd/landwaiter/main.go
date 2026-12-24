@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -174,7 +175,20 @@ func serve(h string, args []string) error {
 	lg := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
 	lg.Printf("gateway listening on %s (enforced=%v)", l.Addr(), *enforced)
 	startBackgroundRecheck(ctx, h, pol, *enforced, wallClock{}, lg)
-	return gateway.New(authority, led, pol, *enforced, lg).Serve(ctx, l)
+	g := gateway.New(authority, led, pol, *enforced, lg)
+	if pol.Observe && !*enforced {
+		o := newAutoObserver(h, led, lg)
+		g.OnRefused = o.refused
+		go o.loop(ctx)
+		defer func() { // let a running container be removed
+			cancel()
+			select {
+			case <-o.done:
+			case <-time.After(15 * time.Second):
+			}
+		}()
+	}
+	return g.Serve(ctx, l)
 }
 
 // healthy asks the gateway for its reserved page.
@@ -522,7 +536,17 @@ func report(h string, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printRecord(os.Stdout, rec, *asJSON, *sarif)
+	seen, err := readObservation(h, rec.Evidence.Ref.Digest)
+	if err != nil || *asJSON || *sarif {
+		return printRecord(os.Stdout, rec, *asJSON, *sarif)
+	}
+	rec.Evidence.Skipped = slices.DeleteFunc(rec.Evidence.Skipped, func(s string) bool { return s == "behavioural sandbox execution" })
+	if err := printRecord(os.Stdout, rec, false, false); err != nil {
+		return err
+	}
+	fmt.Print("\nSandbox run\n\n")
+	printObservation(os.Stdout, seen.Report)
+	return nil
 }
 
 func jsonOut(w io.Writer, v any) error {

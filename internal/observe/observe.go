@@ -1,5 +1,5 @@
 // Package observe runs an artifact in a throwaway container with decoy
-// credentials and no network, and reports what it did.
+// credentials and a stand-in for the internet, and reports what it did.
 //
 // It adds evidence for a person. A quiet run never approves anything, because
 // software can notice that it is being watched, wait, or need something that
@@ -161,7 +161,10 @@ func prepare(ctx context.Context, o Options, dir, name, image string) error {
 		return fmt.Errorf("unknown kind %q", o.Kind)
 	}
 	code, err := enforce.Run(ctx, enforce.Options{Home: o.Home, Workspace: dir, Image: image, Gateway: o.Gateway, Runtime: o.Runtime,
-		Memory: "2g", Pids: 512, Command: cmd, Out: o.Log}, o.EnvFor)
+		Memory: "2g", Pids: 512, Command: cmd, Out: o.Log}, func(proxy, caDir, cacheDir string) []string {
+		// Labelled, so that no agent is told about these downloads as its own.
+		return o.EnvFor(strings.Replace(proxy, "//", "//observe:x@", 1), caDir, cacheDir)
+	})
 	if err == nil && code != 0 {
 		err = fmt.Errorf("%s exited with %d", cmd[0], code)
 	}
@@ -186,10 +189,21 @@ func copyFile(dst, src string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), err
 }
 
-// build makes the sandbox image once per version of its two files.
-func build(ctx context.Context) (string, error) {
+// judgeVersion changes when judge.go decides differently.
+const judgeVersion = "1"
+
+// Version changes when the sandbox or the rules do, so that old results are not
+// reused.
+func Version() string {
 	sum := sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole))
-	image := "landwaiter-observe:" + hex.EncodeToString(sum[:6])
+	return image(sum) + "-" + judgeVersion
+}
+
+func image(sum [32]byte) string { return hex.EncodeToString(sum[:6]) }
+
+// build makes the sandbox image once per version.
+func build(ctx context.Context) (string, error) {
+	image := "landwaiter-observe:" + image(sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole)))
 	if _, err := docker(ctx, nil, "image", "inspect", "-f", "ok", image); err == nil {
 		return image, nil
 	}

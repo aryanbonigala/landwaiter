@@ -150,6 +150,26 @@ func TestRefusedBytesAreNeverDelivered(t *testing.T) {
 	}
 }
 
+// OnRefused must find the file in place, and must not hear of approved ones.
+func TestOnRefusedRunsAfterTheFileIsKept(t *testing.T) {
+	body := good
+	r := newRig(t, false, func(w http.ResponseWriter, _ *http.Request) { w.Write(body) })
+	var got []string
+	r.g.OnRefused = func(rec *ledger.Record) {
+		d := strings.TrimPrefix(rec.Evidence.Ref.Digest, "sha256:")
+		if b, err := os.ReadFile(filepath.Join(r.g.Ledger.Dir, "quarantine", d)); err != nil || !bytes.Equal(b, bad) {
+			t.Errorf("file is not kept yet: %v", err)
+		}
+		got = append(got, d)
+	}
+	r.get(npmURL)
+	body = bad
+	r.get(npmURL)
+	if len(got) != 1 {
+		t.Errorf("called %d times, want 1", len(got))
+	}
+}
+
 // A server that shows a clean file to the first request and a hostile one to
 // the next gains nothing, because each response is inspected.
 func TestSubstitutionBetweenRequests(t *testing.T) {

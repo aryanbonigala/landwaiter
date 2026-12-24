@@ -49,6 +49,9 @@ type Policy struct {
 	// Recheck looks up previously given packages in the background in managed
 	// mode. Default true. Ignored in enforced mode.
 	Recheck bool `json:"recheck"`
+	// Observe runs downloads that need review in a sandbox, in managed mode.
+	// Default false, because it executes them. Ignored in enforced mode.
+	Observe bool `json:"observe"`
 }
 
 // Default is used when no policy file exists.
