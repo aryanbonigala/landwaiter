@@ -28,6 +28,9 @@ type Ref struct {
 	// Digest is "sha256:<hex>" for files and "git:<oid>" for git objects.
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
+	// Private is set for a registry that landwaiter found in the user's own
+	// settings. Its package names are not sent to anyone.
+	Private bool `json:"private,omitempty"`
 }
 
 // Label is a short human-readable identity.

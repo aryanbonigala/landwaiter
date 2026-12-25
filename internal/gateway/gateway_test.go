@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -29,6 +30,7 @@ import (
 	"github.com/aryanbonigala/landwaiter/internal/ca"
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
+	"github.com/aryanbonigala/landwaiter/internal/registries"
 )
 
 type rig struct {
@@ -507,5 +509,81 @@ func TestIdentify(t *testing.T) {
 		if got := identify(host, p).Label(); got != want {
 			t.Errorf("%s: got %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestRegistryFromTheUsersSettings(t *testing.T) {
+	r := newRig(t, false, func(w http.ResponseWriter, q *http.Request) {
+		if strings.HasSuffix(q.URL.Path, ".tgz") || strings.HasSuffix(q.URL.Path, ".tar.gz") {
+			w.Write(bad)
+			return
+		}
+		io.WriteString(w, `{"versions":{"1.0.0":{"scripts":{"install":"touch /tmp/x"}}}}`)
+	})
+	asked := 0
+	r.osv.Store(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; io.WriteString(w, "{}") }))
+	const host = "npm.corp.example"
+	if how := r.g.route(host, ""); how != tunnel {
+		t.Fatalf("unknown host: %v", how)
+	}
+	if err := registries.Add(r.g.Ledger.Dir, []string{host}); err != nil {
+		t.Fatal(err)
+	}
+	if how := r.g.route(host, ""); how != inspect {
+		t.Fatalf("registry from the settings: %v", how)
+	}
+	if code, _, h := r.get("https://" + host + "/@corp/secret/-/secret-1.0.0.tgz"); code != 403 {
+		t.Errorf("code %d, %s", code, verdictOf(h))
+	}
+	if code, _, _ := r.get("https://"+host+"/files/secret-1.0.0.tar.gz", "User-Agent", "pip/25.0"); code != 403 {
+		t.Errorf("python code %d", code)
+	}
+	if asked != 0 {
+		t.Errorf("sent private package names to OSV %d times", asked)
+	}
+	if _, b, _ := r.get("https://"+host+"/@corp%2fsecret", "Npm-Command", "install"); strings.Contains(string(b), "touch") {
+		t.Errorf("metadata kept its script: %s", b)
+	}
+	r.g.Policy.InspectHosts = []string{host}
+	r.get("https://" + host + "/@corp/secret/-/secret-1.0.0.tgz")
+	if asked == 0 {
+		t.Error("a host that the policy lists was not looked up")
+	}
+	r.g.Policy.InspectHosts, r.g.Enforced = nil, true
+	if how := r.g.route(host, ""); how != refuse {
+		t.Errorf("the list opened enforced mode: %v", how)
+	}
+}
+
+// npm asks for a tunnel even if the registry uses plain HTTP.
+func TestPlainHTTPInsideATunnel(t *testing.T) {
+	r := newRig(t, false, serve(nil))
+	up := httptest.NewServer(serve([]byte(`{"versions":{"1.0.0":{"scripts":{"install":"touch /tmp/x"}}}}`)))
+	defer up.Close()
+	r.g.transport.DialContext = func(ctx context.Context, n, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, n, up.Listener.Addr().String())
+	}
+	if err := registries.Add(r.g.Ledger.Dir, []string{"npm.corp.example"}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("tcp", strings.TrimPrefix(r.proxy, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(c, "CONNECT npm.corp.example:4873 HTTP/1.1\r\nHost: npm.corp.example:4873\r\n\r\n")
+	br := bufio.NewReader(c)
+	if resp, err := http.ReadResponse(br, nil); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("%v %v", resp, err)
+	}
+	io.WriteString(c, "GET /x HTTP/1.1\r\nHost: npm.corp.example:4873\r\nNpm-Command: install\r\n\r\n")
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || !strings.Contains(string(b), "hasInstallScript") || strings.Contains(string(b), "touch") {
+		t.Errorf("%d %s", resp.StatusCode, b)
 	}
 }

@@ -44,7 +44,7 @@ var ecosystems = map[artifact.Kind]string{artifact.NPM: "npm", artifact.PyPI: "P
 
 // Supports reports whether ref can be looked up at all.
 func Supports(ref artifact.Ref) bool {
-	return ecosystems[ref.Kind] != "" && ref.Name != "" && ref.Version != ""
+	return !ref.Private && ecosystems[ref.Kind] != "" && ref.Name != "" && ref.Version != ""
 }
 
 // Lookup returns the intelligence for ref. An error means the check did not

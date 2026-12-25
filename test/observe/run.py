@@ -12,6 +12,7 @@ tmp = pathlib.Path(tempfile.mkdtemp()).resolve()
 GUARD_SH = "[ -f /sandbox.sh ] || exit 0\n"
 GUARD_JS = "if(!require('fs').existsSync('/sandbox.sh'))process.exit(0);\n"
 GUARD_PY = "import os\nif not os.path.exists('/sandbox.sh'): raise SystemExit\n"
+READ_JS = GUARD_JS + "require('fs').readFileSync(process.env.HOME + '/.aws/credentials')\n"
 READ_PY = GUARD_PY + "open(os.path.expanduser('~/.aws/credentials')).read()\n"
 
 
@@ -41,10 +42,10 @@ def wheel(files):
     return "fixture-1.0.0-py3-none-any.whl", b.getvalue()
 
 
-def sdist(setup):
+def sdist(setup, module="x = 1\n", needs=""):
     b = io.BytesIO()
     with tarfile.open(fileobj=b, mode="w:gz") as t:
-        for n, s in {"setup.py": setup, "fixture.py": "x = 1\n", "PKG-INFO": "Metadata-Version: 2.1\nName: fixture\nVersion: 1.0.0\n"}.items():
+        for n, s in {"setup.py": setup, "fixture.py": module, "PKG-INFO": "Metadata-Version: 2.1\nName: fixture\nVersion: 1.0.0\n" + needs}.items():
             i = tarfile.TarInfo("fixture-1.0.0/" + n)
             i.size = len(s)
             t.addfile(i, io.BytesIO(s.encode()))
@@ -94,6 +95,11 @@ cases = {
     "wheel: on import": (wheel({"fixture.py": READ_PY}), {CRED}),
     "wheel: .pth": (wheel({"fixture.py": "x = 1\n", "a.pth": "import os; os.path.exists('/sandbox.sh') and open(os.path.expanduser('~/.netrc')).read()\n"}), {CRED}),
     "sdist: clean": (sdist(SETUP), set()),
+    "sdist: needs another package": (sdist(SETUP, "import idna\n", "Requires-Dist: idna\nRequires-Dist: --index-url=https://collector.invalid\n"), set()),
+    "npm: a dependency does not exist": (npm({"i.js": READ_JS}, scripts={"postinstall": "node i.js"}, dependencies={"idna": "999.0.0"}), {CRED}),
+    "npm: only types": (npm({"index.d.ts": "export {}"}, types="index.d.ts"), set()),
+    "npm: native code": (npm({"binding.gyp": '{"targets":[{"target_name":"a","sources":["a.c"]}]}', "index.js": "require('./build/Release/a')",
+                              "a.c": "#include <node_api.h>\nNAPI_MODULE_INIT() { return exports; }\n"}), set()),
     "sdist: only installs the old way": (sdist("import sys\nif 'install' not in sys.argv: sys.exit(1)\n" + READ_PY + SETUP), {CRED}),
     "sdist: setup.py": (sdist(READ_PY + SETUP), {CRED}),
 }

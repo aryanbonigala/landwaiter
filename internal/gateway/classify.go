@@ -14,6 +14,7 @@ var (
 	reWheel  = regexp.MustCompile(`^([A-Za-z0-9._]+)-([^-]+)(?:-\d[^-]*)?-[^-]+-[^-]+-[^-]+\.whl$`)
 	reSdist  = regexp.MustCompile(`^(.+)-([^-]+)\.(?:tar\.gz|tar\.bz2|zip|tgz)$`)
 	reCrate  = regexp.MustCompile(`^/(?:api/v1/)?crates/([^/]+)/(?:([^/]+)/download|[^/]+-(\d[^/]*)\.crate)$`)
+	rePython = regexp.MustCompile(`(?i)^(?:pip|uv|poetry|pdm)/`)
 	reSepRun = regexp.MustCompile(`[-_.]+`)
 )
 
@@ -45,6 +46,21 @@ func identify(host, p string) artifact.Ref {
 		}
 	}
 	return artifact.Ref{Kind: artifact.File}
+}
+
+// asPython names a source distribution from a registry whose files do not say
+// so. pip, uv and Poetry download nothing else from one.
+func asPython(ref artifact.Ref, p, agent string) artifact.Ref {
+	if ref.Kind != artifact.File || !rePython.MatchString(agent) {
+		return ref
+	}
+	if d, err := url.PathUnescape(p); err == nil {
+		p = d
+	}
+	if m := reSdist.FindStringSubmatch(path.Base(p)); m != nil {
+		return artifact.Ref{Kind: artifact.PyPI, Name: strings.ToLower(reSepRun.ReplaceAllString(m[1], "-")), Version: m[2]}
+	}
+	return ref
 }
 
 var npmHosts = []string{"registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "npm.jsr.io"}

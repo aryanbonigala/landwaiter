@@ -24,6 +24,7 @@ import (
 	"github.com/aryanbonigala/landwaiter/internal/intel"
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
+	"github.com/aryanbonigala/landwaiter/internal/registries"
 )
 
 // HealthHost is a reserved name the gateway answers itself.
@@ -50,6 +51,10 @@ type Gateway struct {
 	quarantineURL func(scheme, host, repo string) string
 	slots         chan struct{} // bounds concurrent analyses
 	tunnels       sync.Map      // hosts already logged as tunnelled
+
+	registriesMu sync.Mutex
+	registries   []string // found in the user's settings
+	registriesAt time.Time
 }
 
 // artifactHosts serve software. Everything they return is inspected, apart
@@ -134,7 +139,7 @@ const (
 // route decides what happens to a connection to host.
 func (g *Gateway) route(host, agent string) mode {
 	agent = strings.ToLower(agent)
-	known := matchHost(host, artifactHosts) || matchHost(host, g.Policy.InspectHosts)
+	known := g.named(host) || !g.Enforced && matchHost(host, g.found())
 	if g.Enforced {
 		switch {
 		case known:
@@ -153,6 +158,27 @@ func (g *Gateway) route(host, agent string) mode {
 		return inspect
 	}
 	return tunnel
+}
+
+// named reports whether host is well known or listed in the policy.
+func (g *Gateway) named(host string) bool {
+	return matchHost(host, artifactHosts) || matchHost(host, g.Policy.InspectHosts)
+}
+
+// found returns the registries from the user's settings, which can grow while
+// the gateway runs.
+func (g *Gateway) found() []string {
+	g.registriesMu.Lock()
+	defer g.registriesMu.Unlock()
+	if at := registries.Changed(g.Ledger.Dir); !at.Equal(g.registriesAt) {
+		l, err := registries.Load(g.Ledger.Dir)
+		if err != nil {
+			g.Log.Printf("registries: %v", err)
+			return g.registries
+		}
+		g.registries, g.registriesAt = l, at
+	}
+	return g.registries
 }
 
 // ServeHTTP handles CONNECT and plain-HTTP proxy requests.
@@ -226,19 +252,32 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		splice(client, up)
 		return
 	}
-	tc := tls.Server(client, &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		NextProtos: []string{"http/1.1"},
-		// The name comes from CONNECT, not SNI, so the two cannot disagree.
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return g.CA.Leaf(host) },
-	})
 	target := host
 	if port != "443" {
 		target = net.JoinHostPort(host, port)
 	}
-	serveConn(tc, http.HandlerFunc(func(w http.ResponseWriter, inner *http.Request) {
-		g.handle(w, inner.WithContext(context.WithValue(inner.Context(), sessionKey{}, session(r.Context()))), "https", target)
-	}), g.Log)
+	serve := func(c net.Conn, scheme string) {
+		serveConn(c, http.HandlerFunc(func(w http.ResponseWriter, inner *http.Request) {
+			g.handle(w, inner.WithContext(context.WithValue(inner.Context(), sessionKey{}, session(r.Context()))), scheme, target)
+		}), g.Log)
+	}
+	// npm also asks for a tunnel to registries that use plain HTTP.
+	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	first, err := buf.Reader.Peek(1)
+	conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		return
+	}
+	if !g.Enforced && first[0] != 0x16 { // not the start of a TLS handshake
+		serve(client, "http")
+		return
+	}
+	serve(tls.Server(client, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"http/1.1"},
+		// The name comes from CONNECT, not SNI, so the two cannot disagree.
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return g.CA.Leaf(host) },
+	}), "https")
 }
 
 func (g *Gateway) logTunnel(host string) {

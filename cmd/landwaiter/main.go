@@ -31,6 +31,7 @@ import (
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/observe"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
+	"github.com/aryanbonigala/landwaiter/internal/registries"
 )
 
 var version = "dev"
@@ -105,6 +106,9 @@ func run(args []string) (int, error) {
 	case "status":
 		return status(h, args)
 	case "env":
+		if err := os.MkdirAll(h, 0o700); err == nil {
+			learnRegistries(h, "", "")
+		}
 		s, err := exports(h, "")
 		fmt.Print(s)
 		return 0, err
@@ -315,7 +319,22 @@ func localEnv(h, session string) ([]string, error) {
 	if session != "" {
 		env = append(env, noProxyLogin(os.Getenv("GIT_CONFIG_COUNT"))...)
 	}
+	if pol, err := policy.Load(policyPath(h)); err == nil && pol.ObserveInstalls {
+		env = append(env, patience()...)
+	}
 	return append(env, wgetEnv(h)...), nil
+}
+
+// patience makes package managers wait for the sandbox, which can take longer
+// than they do by default. pip gives up after about 100 seconds.
+func patience() []string {
+	var env []string
+	for _, kv := range []string{"PIP_TIMEOUT=300", "UV_HTTP_TIMEOUT=300", "npm_config_fetch_timeout=300000", "YARN_HTTP_TIMEOUT=300000", "POETRY_REQUESTS_TIMEOUT=300"} {
+		if k, _, _ := strings.Cut(kv, "="); os.Getenv(k) == "" {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 // wgetEnv points wget at the certificates through a settings file, because the
@@ -377,6 +396,7 @@ func execCmd(h string, args []string) (int, error) {
 	if err := ensure(h); err != nil {
 		return 1, err
 	}
+	learnRegistries(h, "", strings.Join(args, " "))
 	id := fmt.Sprintf("exec-%d-%d", os.Getpid(), time.Now().UnixNano())
 	env, err := localEnv(h, id)
 	if err != nil {
@@ -437,6 +457,23 @@ func isTerminal(f *os.File) bool {
 	return err == nil && st.Mode()&os.ModeCharDevice != 0 && f.Name() != os.DevNull
 }
 
+// learnRegistries tells the gateway which registries are configured here. It
+// must not get in the way: without it they are passed through and logged.
+func learnRegistries(h, dir, command string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	if dir == "" {
+		if dir, err = os.Getwd(); err != nil {
+			return
+		}
+	}
+	if err := registries.Add(h, registries.Find(home, dir, command)); err != nil {
+		fmt.Fprintln(os.Stderr, "landwaiter: registries:", err)
+	}
+}
+
 func hookCmd(h string, args []string) (int, error) {
 	if len(args) != 1 || args[0] != "claude" && args[0] != "codex" {
 		return 2, errors.New("usage: landwaiter hook claude|codex")
@@ -445,6 +482,7 @@ func hookCmd(h string, args []string) (int, error) {
 		Home:    h,
 		Exports: func(id string) (string, error) { return exports(h, id) },
 		Ensure:  func() error { return ensure(h) },
+		Learn:   func(dir, command string) { learnRegistries(h, dir, command) },
 		Policy:  func() (policy.Policy, error) { return policy.Load(policyPath(h)) },
 	}, os.Stdin, os.Stdout)
 	if err != nil {

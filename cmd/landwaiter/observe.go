@@ -100,7 +100,7 @@ func observeTarget(led *ledger.Ledger, d string, o *observe.Options) (string, er
 
 // refTarget fills in o for a downloaded file.
 func refTarget(ref artifact.Ref, file string, o *observe.Options) error {
-	o.Digest, o.File = ref.Digest, file
+	o.Digest, o.File, o.Alone = ref.Digest, file, ref.Private
 	src, _, _ := strings.Cut(ref.Source, "?")
 	o.Name = src[strings.LastIndex(src, "/")+1:]
 	f, err := os.Open(o.File)

@@ -30,6 +30,9 @@ type Host struct {
 	Exports func(session string) (string, error)
 	// Ensure starts the gateway if it is not running.
 	Ensure func() error
+	// Learn, if set, looks for registries in the settings and in a command that
+	// is about to download something.
+	Learn func(dir, command string)
 	// Policy is loaded for each call so edits apply immediately.
 	Policy func() (policy.Policy, error)
 }
@@ -38,6 +41,7 @@ type input struct {
 	SessionID string `json:"session_id"`
 	Event     string `json:"hook_event_name"`
 	Mode      string `json:"permission_mode"`
+	Dir       string `json:"cwd"`
 	Tool      string `json:"tool_name"`
 	ToolInput struct {
 		Command  string `json:"command"`
@@ -219,6 +223,9 @@ func (h Host) preTool(agent Agent, ev input, out io.Writer) error {
 		return emit(out, specific{Event: ev.Event, Decision: "deny", Reason: r.reason})
 	}
 	if r.acquires {
+		if h.Learn != nil {
+			h.Learn(ev.Dir, ev.ToolInput.Command)
+		}
 		if err := h.Ensure(); err != nil {
 			return err
 		}
