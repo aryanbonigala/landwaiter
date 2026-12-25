@@ -233,14 +233,26 @@ func excerpt(b []byte, h hit) string {
 	return string(s)
 }
 
+// maxBlank invisible characters in a row have no use in a program.
+const maxBlank = 8
+
 // hiddenText finds characters that make a file read differently to a person
 // than to a machine.
 func (a *analysis) hiddenText(e *artifact.Entry) {
 	if a.contextOf(e.Path) == ctxInert && !reDoc.MatchString(e.Path) {
 		return
 	}
-	var tags, bidi, first, firstBidi int
+	var tags, bidi, first, firstBidi, blank, blankRun, firstBlank int
 	for i, r := range string(e.Data) {
+		// Variation selectors and zero-width characters. Text uses one at a time.
+		if r >= 0xE0100 && r <= 0xE01EF || r >= 0xFE00 && r <= 0xFE0E || r >= 0x200B && r <= 0x200D || r == 0x2060 {
+			if blankRun++; blankRun == 1 {
+				firstBlank = i
+			}
+			blank = max(blank, blankRun)
+		} else if blank < maxBlank {
+			blankRun = 0
+		}
 		switch {
 		case r >= 0xE0020 && r <= 0xE007F:
 			if tags++; tags == 1 {
@@ -257,6 +269,11 @@ func (a *analysis) hiddenText(e *artifact.Entry) {
 		a.add(Finding{Rule: "hidden.unicode-tags", Title: "file contains invisible Unicode tag characters, a known way to hide instructions from people",
 			Category: "prompt-injection", Severity: Critical, Confidence: Structural, Basis: "observed",
 			Path: e.Path, Line: line(e.Data, first), Excerpt: fmt.Sprintf("%d invisible characters", tags)})
+	}
+	if blank >= maxBlank && !reDoc.MatchString(e.Path) {
+		a.add(Finding{Rule: "hidden.invisible-code", Title: "source code contains a run of invisible characters, which can hold a hidden program",
+			Category: "obfuscation", Severity: High, Confidence: Structural, Basis: "observed",
+			Path: e.Path, Line: line(e.Data, firstBlank), Excerpt: fmt.Sprintf("%d invisible characters", blank)})
 	}
 	if bidi > 0 && !reDoc.MatchString(e.Path) {
 		a.add(Finding{Rule: "hidden.bidi", Title: "source code contains bidirectional control characters that can disguise its meaning",

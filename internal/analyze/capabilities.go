@@ -57,6 +57,8 @@ const (
 	capDecrypt
 	capOffscreenCode
 	capScriptURL
+	capGlobalInstall
+	capScrambled
 )
 
 type matcher struct {
@@ -127,6 +129,9 @@ var matchers = []matcher{
 	m(capTempProgram, `["'](?:/var)?/tmp/[\w./-]+\.(?:pyz?|sh|js|bin)["']`, "/tmp/"),
 	m(capScriptURL, `["'`+"`"+`]https?://[^\s"'`+"`"+`<>]{4,200}\.(?:pyz?|sh|js|bin)["'`+"`"+`]`, "http://", "https://"),
 	m(capPlainProgram, `["'`+"`"+`]http://[^\s"'`+"`"+`<>]{4,200}\.(?:exe|scr|vbs|bat|cmd|msi|ps1|pyz)\b`, "http://"),
+	// Names padded with invisible characters.
+	m(capScrambled, `[^\\\w][A-Za-z_]\w*(?:\\+u200[b-dB-D]){6,40}[,=();<+\[]`, "u200"),
+	m(capGlobalInstall, `\bnpm\s+(?:i|install|add)\s+(?:[^\n;&|]*\s)?(?:-g|--global)\s+[@\w]|\bnpm\s+(?:i|install|add)\s+[@\w][^\n;&|]*\s(?:-g|--global)\b`, "npm "),
 	m(capDisguised, `\bchmod\s+(?:\+x|[0-7]*7[0-7]*)\s+\S+\.(?:txt|dat|png|jpe?g|gif|ico|md|json)\b`, "chmod "),
 	m(capDecrypt, `\bcreateDecipher(?:iv)?\(|\bAES\.new\(|\bFernet\(`, "createDecipher", "AES.new(", "Fernet("),
 	m(capProgramURL, `https?://[^\s"'`+"`"+`<>]{4,200}\.(?:exe|scr|vbs|bat|msi|ps1)\b`, ".exe", ".scr", ".vbs", ".bat", ".msi", ".ps1"),
@@ -201,6 +206,12 @@ func scanLayer(b []byte, layer int) (capability, map[capability]hit) {
 				hits[mt.cap] = hit{w.off + loc[0], w.off + loc[1]}
 				break
 			}
+		}
+	}
+	if n := bytes.Count(b, []byte("_0x")); n >= 30 && n > len(b)/600 {
+		if loc := reScrambled.FindIndex(b); loc != nil {
+			caps |= capScrambled
+			hits[capScrambled] = hit{loc[0], loc[1]}
 		}
 	}
 	if off, ok := obfuscated(b); ok && !caps.has(capObfuscated) {
@@ -284,6 +295,9 @@ var obfuscators = []string{"__VareObfuscator__", "pyobfuscate=", "__pyarmor__(",
 // reSymbolCode matches programs written in nothing but operators and foreign
 // letters, as JSFuck, aaencode and their relatives produce.
 var reSymbolCode = regexp.MustCompile(`(?:[^\x00-\x7f]{1,2}[\[\]()+=,!{}"]{1,6}){40}|[\[\]()+!]{400}`)
+
+// reScrambled matches the names that JavaScript scramblers give to everything.
+var reScrambled = regexp.MustCompile(`\b(?:function|const|var|let)\s*\(?_0x[0-9a-f]{3,}`)
 
 // obfuscated looks for machine-generated concealment, which differs from
 // minification: hex-named identifiers, long escape runs and byte arrays that

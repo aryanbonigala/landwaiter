@@ -16,6 +16,14 @@ var tellingNames = []string{"axios", "child_process", "eval", "exec", "execSync"
 
 var reURL = regexp.MustCompile(`^https?://[\w.-]+\.\w+`)
 
+// Nobody writes these in pieces, 'chi' + 'ld_process', without a reason.
+var (
+	reJoined    = regexp.MustCompile(`(?:["'][\w.-]{1,12}["']\s*\+\s*){1,8}["'][\w.-]{1,12}["']`)
+	notInString = strings.NewReplacer(`"`, "", `'`, "", "+", "", " ", "", "\t", "", "\n", "", "\r", "")
+	splitNames  = map[string]bool{"child_process": true, "execSync": true, "spawn": true, "spawnSync": true, "eval": true,
+		"rundll32": true, "powershell": true, "powershell.exe": true, "cmd.exe": true, "subprocess": true, "os.system": true}
+)
+
 const (
 	maxDecoded = 4 << 20 // for one file
 	maxLayers  = 3
@@ -65,6 +73,13 @@ func literals(b []byte, layer int) (capability, map[capability]hit) {
 		if inner, _ := scanLayer(text, layer+1); inner.any(capExec | capDynamicCode | capDecodeExec | capHiddenCode | capPipeShell | capCredFile | capFetchRun) {
 			caps |= capHiddenCode
 			hits[capHiddenCode] = at
+		}
+	}
+	for _, m := range reJoined.FindAllIndex(b, 2000) {
+		if splitNames[notInString.Replace(string(b[m[0]:m[1]]))] {
+			caps |= capHiddenName
+			hits[capHiddenName] = hit{m[0], m[1]}
+			break
 		}
 	}
 	if !caps.has(capHiddenName) {
