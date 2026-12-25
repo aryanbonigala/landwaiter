@@ -67,6 +67,9 @@ func TestMalicious(t *testing.T) {
 		"python pth with plain code that runs a command": {artifact.PyPI, map[string]string{
 			"x.pth": `import sys; exec('import os\nif 1:\n os.system("id")')`,
 		}, "python.pth", Critical},
+		"python pth behind a harmless first line": {artifact.PyPI, map[string]string{
+			"x.pth": "import sys\nimport os; os.system('id')\nimport re\n",
+		}, "python.pth", Critical},
 		"python pth with code in code": {artifact.PyPI, map[string]string{
 			"x.pth": `import sys; exec('exec(bytes([112]).decode())')`,
 		}, "python.pth", Critical},

@@ -75,7 +75,7 @@ Measured on 24 December 2026. `malware/strict.py` took 400 more packages from th
 
 Of the 126 packages that the static rules let through, 57 run code during installation. Strict mode tried those: it stopped 19, saw 17 run quietly to the end, and got no conclusion about 21. Those 38 were delivered, and so were the other 69, which were never tried. Half of the trials took 19 seconds or less and the longest took 156, on a virtual machine with two cores.
 
-What the trials needed besides the sample came from the real registries, with the real OSV. After this run I changed three things: fetching dependencies is limited to 90 seconds, npm packages are loaded if they name any entry point, and the rule for Python startup files is fixed. The static rules give the same verdict on all 400 samples as before. I did not run the malware again.
+What the trials needed besides the sample came from the real registries, with the real OSV. After this run I changed three things: fetching dependencies is limited to 90 seconds, npm packages are loaded if they name any entry point, and the rule for Python startup files is fixed and reads all their lines. The static rules give the same verdict on all 400 samples as before. I did not run the malware again.
 
 **False alarms:** None was flagged of 100 random popular packages (`observe_benign.py`, seed 8), and 7 gave no conclusion and 3 have no file for the sandbox. Of 44 popular packages that run code during installation, none was flagged and 7 gave no conclusion.
 

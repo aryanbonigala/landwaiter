@@ -132,6 +132,7 @@ var (
 
 // pth: site-packages .pth lines starting with "import" run on every Python start.
 func (a *analysis) pth(p, dir string, e *artifact.Entry) {
+	var worst *Finding // one for each file is enough
 	for i, l := range strings.Split(string(e.Data), "\n") {
 		if !strings.HasPrefix(l, "import ") && !strings.HasPrefix(l, "import\t") {
 			continue
@@ -152,8 +153,10 @@ func (a *analysis) pth(p, dir string, e *artifact.Entry) {
 		if caps, _ := scan([]byte(plain)); caps.any(capDynamicCode | capExec | capNetwork | capDecode) {
 			sev = Critical
 		}
-		a.add(Finding{Rule: "python.pth", Title: "package adds code that runs every time Python starts", Category: "persistence",
-			Severity: sev, Confidence: Structural, Basis: "observed", Path: p, Line: i + 1, Excerpt: l, Fix: fixReview})
+		if worst == nil || sev > worst.Severity {
+			worst = &Finding{Rule: "python.pth", Title: "package adds code that runs every time Python starts", Category: "persistence",
+				Severity: sev, Confidence: Structural, Basis: "observed", Path: p, Line: i + 1, Excerpt: l, Fix: fixReview}
+		}
 		// What it imports runs then too.
 		var mods []string
 		for _, m := range reLiteralImport.FindAllStringSubmatch(code, 20) {
@@ -170,6 +173,9 @@ func (a *analysis) pth(p, dir string, e *artifact.Entry) {
 				}
 			}
 		}
+	}
+	if worst != nil {
+		a.add(*worst)
 	}
 }
 
