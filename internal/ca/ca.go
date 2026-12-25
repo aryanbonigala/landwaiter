@@ -96,7 +96,7 @@ func load(dir string, repair bool) (*Authority, error) {
 			return nil, err
 		}
 	case mismatch(err):
-		return nil, fmt.Errorf("ca: %w; run `landwaiter stop` and try again", err)
+		return nil, fmt.Errorf("ca: %w; run `landwaiter stop` if it is running, then `landwaiter start`", err)
 	default:
 		return nil, fmt.Errorf("ca: %w", err)
 	}

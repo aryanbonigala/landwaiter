@@ -10,7 +10,7 @@ export LANDWAITER_HOME="$tmp/home" LANDWAITER_ADDR="${LANDWAITER_ADDR:-127.0.0.1
 trap '"$lw" stop; rm -rf "$tmp"' EXIT
 {
   while read -r line; do echo "npm $line"; done <<'N'
-expo expo-router expo-sqlite react-native-reanimated react-native-worklets
+expo expo-router expo-sqlite react react-native react-native-reanimated react-native-worklets
 next react react-dom tailwindcss @tailwindcss/postcss shadcn
 vite @vitejs/plugin-react vitest jsdom @testing-library/react
 @angular/cli @angular/core @angular/build
@@ -39,7 +39,7 @@ P
   dir=$(mktemp -d "$tmp/s.XXXXXX"); cd "$dir" || exit
   if [ "$kind" = npm ]; then
     echo "{}" > package.json
-    "$lw" exec -- npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund --cache "$dir/c" "$@" > log 2>&1
+    "$lw" exec -- npm install --ignore-scripts --no-audit --no-fund --cache "$dir/c" "$@" > log 2>&1
   else
     "$lw" exec -- python3 -m pip download -q --no-cache-dir --only-binary :all: --python-version 3.12 -d files "$@" > log 2>&1
   fi

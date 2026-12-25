@@ -3,6 +3,7 @@ package analyze
 import (
 	"encoding/json"
 	"maps"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -61,7 +62,7 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 	for _, deps := range []map[string]any{man.Dependencies, man.Optional} {
 		for _, name := range slices.Sorted(maps.Keys(deps)) {
 			// npm gets these from any server, past the registry and its checks.
-			if u, _ := deps[name].(string); reForeign.MatchString(u) && !reKnownForge.MatchString(u) {
+			if u, _ := deps[name].(string); foreign(u) {
 				a.add(Finding{Rule: "npm.foreign-dependency", Title: "package makes npm install another one from a web address instead of the registry", Category: "remote-code-execution",
 					Severity: High, Confidence: Structural, Basis: "observed", Path: p, Excerpt: name + ": " + u, Fix: fixReview})
 			}
@@ -103,9 +104,30 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 var (
 	// Only as a command. The script of yarn mentions "npm install -g" in a comment.
 	reGlobalInstall = regexp.MustCompile(`(?:^|&&|\|\||;)\s*(?:sudo\s+)?npm\s+(?:(?:i|install|add)\s(?:[^;&|]*\s)?(?:-g|--global)(?:\s|$)|(?:-g|--global)\s+(?:i|install|add)\s)`)
-	reForeign       = regexp.MustCompile(`(?i)^(?:git\+)?https?://`)
-	reKnownForge    = regexp.MustCompile(`(?i)^(?:git\+)?https?://(?:[^/@\s]+@)?(?:[\w.-]+\.)?(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|codeberg\.org|git\.sr\.ht|npmjs\.org|yarnpkg\.com|npmmirror\.com|jsr\.io|cdn\.sheetjs\.com)/`)
 )
+
+// forges are the places packages are commonly fetched from besides the registry.
+// The gateway inspects what comes from them. SheetJS publishes on its own server.
+var forges = []string{"github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "codeberg.org", "npmjs.org", "yarnpkg.com", "npmmirror.com", "jsr.io", "cdn.sheetjs.com"}
+
+// foreign reports whether a dependency comes from an address other than those.
+func foreign(dep string) bool {
+	dep = strings.ToLower(strings.TrimSpace(dep))
+	addr, git := strings.CutPrefix(dep, "git+")
+	if !strings.HasPrefix(addr, "http:") && !strings.HasPrefix(addr, "https:") {
+		return false
+	}
+	p, err := url.Parse(addr)
+	// Programs disagree about what a backslash means in an address.
+	if err != nil || p.Hostname() == "" || strings.Contains(addr, "\\") {
+		return true
+	}
+	host := p.Hostname()
+	if git && host == "git.sr.ht" { // only what git fetches is inspected there
+		return false
+	}
+	return !slices.ContainsFunc(forges, func(f string) bool { return host == f || strings.HasSuffix(host, "."+f) })
+}
 
 var reLocalImport = regexp.MustCompile(`(?:require\(|from\s+|import\s*\(?\s*)["'](\.{1,2}/[^"'\n]+)["']`)
 

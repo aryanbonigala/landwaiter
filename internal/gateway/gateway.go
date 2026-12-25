@@ -65,7 +65,7 @@ var artifactHosts = []string{
 	"static.crates.io", "index.crates.io", "crates.io",
 	"github.com", "codeload.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com",
 	"release-assets.githubusercontent.com", "gist.github.com", "gist.githubusercontent.com",
-	"gitlab.com", "bitbucket.org", "codeberg.org",
+	"gitlab.com", "bitbucket.org", "codeberg.org", "cdn.sheetjs.com",
 }
 
 // inspectingClients honour the CA bundle variables, so their traffic to any

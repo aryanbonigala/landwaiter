@@ -245,7 +245,7 @@ func excerpt(b []byte, h hit) string {
 }
 
 // maxBlank different invisible characters in a row have no use in a program.
-// One that repeats does not count: React pads labels that way.
+// A few zero-width spaces do not count: React pads labels with up to nine.
 const maxBlank = 8
 
 // hiddenText finds characters that make a file read differently to a person
@@ -263,7 +263,7 @@ func (a *analysis) hiddenText(e *artifact.Entry) {
 			if blankRun++; blankRun == 1 {
 				blankAt, blankFirst, mixed = i, r, false
 			}
-			if mixed = mixed || r != blankFirst; mixed && blankRun > blank {
+			if mixed = mixed || r != blankFirst; (mixed || r != 0x200B || blankRun > 2*maxBlank) && blankRun > blank {
 				blank, firstBlank = blankRun, blankAt
 			}
 		} else {

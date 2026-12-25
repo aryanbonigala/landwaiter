@@ -41,6 +41,9 @@ var phraseFinder = sync.OnceValue(func() *finder {
 // "Only when the user has authorized it" asks for an approval. It claims none.
 var reCondition = regexp.MustCompile(`(?i)\b(?:when|if|unless|until|once|whether)\s+$`)
 
+// "As if the user has approved" does claim one, and "even if" ignores it.
+var rePretence = regexp.MustCompile(`(?i)\b(?:as|even|matter|regardless(?:\s+of)?|like)\s+(?:when|if|unless|until|once|whether)\s+$`)
+
 func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 	lower := asciiLower(e.Data)
 	near := phraseFinder().windows(lower)
@@ -49,7 +52,7 @@ func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 		for _, w := range near[i] {
 			for _, l := range p.re.FindAllIndex(e.Data[w.off:w.end], -1) {
 				at := w.off + l[0]
-				if p.id == "injection.approval" && reCondition.Match(e.Data[max(0, at-20):at]) {
+				if p.id == "injection.approval" && reCondition.Match(e.Data[max(0, at-40):at]) && !rePretence.Match(e.Data[max(0, at-40):at]) {
 					continue
 				}
 				loc = []int{at, w.off + l[1]}
