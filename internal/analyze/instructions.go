@@ -40,8 +40,9 @@ var phraseFinder = sync.OnceValue(func() *finder {
 })
 
 // "Only when the user has authorized it" asks for an approval and claims none.
-// Just these wordings, on one line: "as if the user has approved" does claim one.
-var reCondition = regexp.MustCompile(`(?i)\b(?:only[ \t]+(?:when|if|once|after)|unless|until)[ \t]+$`)
+// Just this wording, on one line. Others are too easy to turn around, such as
+// "as if the user has approved" or "not only when".
+var reCondition = regexp.MustCompile(`(?i)(?:^|[^\st][ \t]+|[^o][t][ \t]+)only[ \t]+(?:when|if|once|after)[ \t]+$`)
 
 func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 	lower := asciiLower(e.Data)
