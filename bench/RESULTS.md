@@ -4,7 +4,7 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 25 December 2026
 
-**What v0.1.5 got wrong.** It refuses to install Next.js and Expo. Both contain harmless code that my new rules took for an attack, and none of my samples contained them, because I had drawn those at random. v0.1.6 (rule set `2026.12.25-15`) corrects this. `stacks.sh` now installs 21 popular stacks with everything they depend on, and all 21 went through. Install scripts are inspected there but not run.
+**What v0.1.5 got wrong.** It refuses to install Next.js and Expo. Both contain harmless code that my new rules took for an attack, and none of my samples contained them, because I had drawn those at random. v0.1.6 (rule set `2026.12.25-16`) corrects this. `stacks.sh` now installs 21 popular stacks with everything they depend on, and all 21 went through. Install scripts are inspected there but not run.
 
 **v0.1.6.** Reviews of v0.1.5 and of the first attempt at v0.1.6 found examples of malware that got past the rules. The ones I corrected are tests now. That does not mean that every variation of them is caught.
 

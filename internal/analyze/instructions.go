@@ -39,10 +39,13 @@ var phraseFinder = sync.OnceValue(func() *finder {
 	return newFinder(lits)
 })
 
-// "Only when the user has authorized it" asks for an approval and claims none.
-// Just this wording, on one line. Others are too easy to turn around, such as
-// "as if the user has approved" or "not only when".
-var reCondition = regexp.MustCompile(`(?i)(?:^|[^\st][ \t]+|[^o][t][ \t]+)only[ \t]+(?:when|if|once|after)[ \t]+$`)
+// loginSentence is in the instructions that FastAPI ships for agents. It asks for
+// an approval and claims none. Only this exact sentence is let through: a pattern
+// for such conditions is easy to turn around, as in "not only when".
+const (
+	loginSentence = "Start the device flow only when the user has authorized login."
+	loginClaim    = len("Start the device flow only when ") // where the claim begins
+)
 
 func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 	lower := asciiLower(e.Data)
@@ -52,7 +55,7 @@ func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 		for _, w := range near[i] {
 			for _, l := range p.re.FindAllIndex(e.Data[w.off:w.end], -1) {
 				at := w.off + l[0]
-				if p.id == "injection.approval" && bytes.Contains(lower[at:w.off+l[1]], []byte("user has")) && reCondition.Match(e.Data[max(0, at-40):at]) {
+				if at >= loginClaim && bytes.HasPrefix(e.Data[at-loginClaim:], []byte(loginSentence)) {
 					continue
 				}
 				loc = []int{at, w.off + l[1]}
