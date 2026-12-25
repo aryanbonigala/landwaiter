@@ -108,7 +108,7 @@ var (
 
 // forges are the places packages are commonly fetched from besides the registry.
 // The gateway inspects what comes from them. SheetJS publishes on its own server.
-var forges = []string{"github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "codeberg.org", "npmjs.org", "yarnpkg.com", "npmmirror.com", "jsr.io", "cdn.sheetjs.com"}
+var forges = []string{"github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "npmjs.org", "yarnpkg.com", "npmmirror.com", "jsr.io", "cdn.sheetjs.com"}
 
 // foreign reports whether a dependency comes from an address other than those.
 func foreign(dep string) bool {
@@ -123,7 +123,9 @@ func foreign(dep string) bool {
 		return true
 	}
 	host := p.Hostname()
-	if git && host == "git.sr.ht" { // only what git fetches is inspected there
+	// What git fetches is always inspected. A plain download from these two is
+	// not certain to be: it may lead on to another server.
+	if git && (host == "git.sr.ht" || host == "codeberg.org") {
 		return false
 	}
 	return !slices.ContainsFunc(forges, func(f string) bool { return host == f || strings.HasSuffix(host, "."+f) })
