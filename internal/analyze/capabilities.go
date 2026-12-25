@@ -58,6 +58,9 @@ const (
 	capOffscreenCode
 	capScriptURL
 	capScrambled
+	capUsesKey
+	capSocketPipe
+	capSpawnShell
 )
 
 type matcher struct {
@@ -70,6 +73,14 @@ type matcher struct {
 func m(c capability, re string, lits ...string) matcher {
 	return matcher{c, lits, regexp.MustCompile(re)}
 }
+
+// publicIP leaves out private addresses, and those that start with 1 to 10,
+// which are mostly version numbers and well-known name servers.
+const publicIP = `(?:(?:1[1-9]|[2-9]\d|1[013-68]\d|12[0-689]|17[013-9]|19[013-9]|2[01]\d|22[0-3])\.\d{1,3}|172\.(?:\d|1[0-5]|3[2-9]|[4-9]\d|[12]\d\d)|192\.(?:\d{1,2}|1[0-57-9]\d|16[0-79]|2\d\d))(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}`
+
+const keyFiles = `(?:\.ssh[/\\"',\s)]|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|login\.keychain)`
+
+var keyLits = []string{".ssh", "id_rsa", "id_ed25519", "id_ecdsa", ".aws", "gh/hosts", `gh\hosts`, ".docker", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".kube", "application_default", ".gnupg", ".claude", ".codex", ".gemini", "wallet.dat", "Login Data", "Local State", "login.keychain"}
 
 var quotedDigits = strings.Split(`"1 "2 "3 "4 "5 "6 "7 "8 "9 '1 '2 '3 '4 '5 '6 '7 '8 '9`, " ")
 
@@ -108,15 +119,27 @@ var matchers = []matcher{
 	m(capGivenRequire, `readFile\([^;]{0,200}\{\s*eval\(`, "eval("),
 	m(capFetchProgram, `(?:curl|wget|Invoke-WebRequest|\biwr)\b[^\n]{0,300}(?:chmod\s+(?:\+x|[0-7]*7[0-7]*)\s[^\n]{0,200}(?:&&|;)|\.(?:exe|bat|cmd|scr|vbs)\b[^\n]{0,80}&&\s*(?:start\b|["'\\%.]))`, "curl", "wget", "Invoke-WebRequest", "iwr"),
 	m(capFetchProgram, `\bcurl(?:\.exe)?\s[^\n]{0,40}https?://[^\s"']{4,200}\.(?:exe|scr|vbs)\b`, "curl"),
-	m(capReverseShell, `\breverse-shell\.sh/|\bmkfifo\s[^\n]*\|\s*(?:nc|ncat|telnet)\b|\b(?:ba|z|k|da)?sh\s+-i\b[^\n]{0,40}/dev/tcp/|\b(?:nc|ncat)\s+(?:-\w+\s+)*-\w*e\w*\s+/?\w|\bdup2\(\s*(?:s|so|sock\w*|client|conn\w*)\.fileno\(\)|\b(?:client|sock\w*|conn\w*)\.pipe\(\s*\w+\.stdin\s*\)`,
-		"reverse-shell.sh", "mkfifo", "/dev/tcp/", "nc -", "ncat -", "dup2(", ".stdin"),
+	m(capSocketPipe, `\bdup2\(\s*(?:s|so|sock\w*|client|conn\w*)\.fileno\(\)`, "dup2("),
+	m(capSpawnShell, `\b(?:call|run|Popen|spawn|system|execl\w*|execv\w*|check_\w+)\(\s*\[?\s*["'](?:(?:/usr)?/bin/)?(?:(?:ba|z|k|da)?sh|cmd(?:\.exe)?|powershell(?:\.exe)?)\b`, "sh\"", "sh'", "/bin/", "sh -", "cmd\"", "cmd'", "cmd.exe", "cmd /", "powershell"),
+	m(capSocketPipe, `\b(?:client|sock\w*|conn\w*)\.pipe\(\s*\w+\.stdin\s*\)`, ".stdin"),
+	// Started directly, or by way of a variable. Not a list of names of shells.
+	m(capSpawnShell, `(?:\b(?:spawn|execFile|fork)\w*\(|[\w$]\s*=)\s*[^;\n,\[(]{0,80}["'](?:(?:/usr)?/bin/)?(?:(?:ba|z|k|da)?sh|cmd(?:\.exe)?|powershell(?:\.exe)?)["']`,
+		"sh\"", "sh'", "cmd\"", "cmd'", "cmd.exe", "powershell"),
+	// The path has to be part of what reads, copies or lists it.
+	m(capUsesKey, `(?:\b(?:readFile\w*|createReadStream|copyFile\w*|cpSync|readdir\w*|copytree|copyfile|copy2?|open|glob|listdir|walk)\(|(?:^|[\s;&|("'`+"`"+`])(?:cat|cp|ln|mv|tar|zip|scp|rsync|base64|gzip|curl|head|tee)\s)[^\n;]{0,120}`+keyFiles, keyLits...),
+	m(capUsesKey, keyFiles+`[^\n;]{0,60}\.(?:read_text|read_bytes|open|iterdir|glob)\(`, keyLits...),
+	m(capUsesKey, `\bbrowser_cookie3\.\w+\(|\bCryptUnprotectData\(|\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain)\b|\bsecretstorage\.\w+\(|\bcat\s+/proc/[^\s/]+/environ`,
+		"browser_cookie3", "CryptUnprotectData", "-password", "dump-keychain", "secretstorage", "/environ"),
+	m(capReverseShell, `\breverse-shell\.sh/|\bmkfifo\s[^\n]*\|\s*(?:nc|ncat|telnet)\b|\b(?:ba|z|k|da)?sh\s+-i\b[^\n]{0,40}/dev/tcp/|\b(?:nc|ncat)\s[^\n;|&]{0,80}-\w*[ec]\w*\s+["']?(?:(?:/usr)?/bin/\w+|(?:ba|z|k|da)?sh\b|cmd\b|powershell|python|perl|ruby|php|node\b)`,
+		"reverse-shell.sh", "mkfifo", "/dev/tcp/", "nc -", "ncat -", "-e /bin/", "-c /bin/"),
 	m(capDropHost, `cdn\.discordapp\.com/attachments|\bpastebin\.\w+/(?:view/)?raw|\brentry\.co/\w+/raw|\bpaste\.[\w.-]+/(?:raw/|[\w/]+/raw\b)|\bhastebin\.com/raw`, "discordapp", "pastebin", "rentry", "paste.", "hastebin"),
 	m(capBotToken, `["']\d{8,10}:AA[\w-]{33}["']`, ":AA"),
 	// Not when some of the output is kept: stdio: ['ignore', 'ignore', stderr].
 	m(capDetached, `detached["']?\s*:\s*(?:true|!0)\s*(?:\}|,\s*(?:[^s\s]|s[^t]|stdio["']?\s*:\s*(?:[^\[\s]|\[\s*["']ignore["']\s*,\s*["']ignore["']\s*,\s*["']ignore)))`, "detached"),
 	m(capUnquarantine, `\bxattr\s+-(?:c|cr|rc|d|dr|rd)\b`, "xattr"),
-	m(capPublicIP, `["'](?:[1-9]\d?|1[013-9]\d|12[0-689]|2[01]\d|22[0-3])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}["']`, quotedDigits...),
-	m(capPublicIP, `\bcurl\s[^\n]{0,100}\s(?:[1-9]\d?|1[013-9]\d|12[0-689]|2[01]\d|22[0-3])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`, "curl "),
+	m(capPublicIP, `https?://`+publicIP+`[:/"']`, "http://", "https://"),
+	m(capPublicIP, `["']`+publicIP+`["']`, quotedDigits...),
+	m(capPublicIP, `\bcurl\s[^\n]{0,100}\s`+publicIP+`\b`, "curl "),
 	m(capRename, `\b\w*(?:package|pkg|json|manifest)\w*(?:\.name|\[["']name["']\])\s*=[^=]`, ".name =", ".name=", "[\"name\"]", "['name']"),
 	m(capDecodeExec, `base64\s+(?:-d|-D|--decode)[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b`,
 		"base64"),
@@ -141,7 +164,7 @@ var matchers = []matcher{
 	m(capCredFile, `\bbrowser_cookie3\b|\bCryptUnprotectData\(`, "browser_cookie3", "CryptUnprotectData"),
 	m(capExfilHost, `\bfrom dhooks import\b|\bfrom discord_webhook import\b`, "dhooks", "discord_webhook"),
 	m(capCredFile, `\.ssh[/\\"',\s)]+(?:id_|config|known_hosts|authorized)?|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|Cookies\.binarycookies|\bfind-(?:generic|internet)-password\b|dump-keychain|login\.keychain|\bsecretstorage\b|/proc/(?:self|\d+|\*|\$\{?\w+\}?)/environ`,
-		".ssh", "id_rsa", "id_ed25519", "id_ecdsa", ".aws", "hosts", "config.json", ".netrc", ".git-credentials", ".kube", "application_default", ".gnupg", ".credentials", "auth", "oauth_creds", "wallet.dat", "Login Data", "Local State", "Cookies", "-password", "keychain", "secretstorage", "environ"),
+		".ssh", "id_rsa", "id_ed25519", "id_ecdsa", ".aws", "gh/hosts", `gh\hosts`, ".docker", ".netrc", ".git-credentials", ".kube", "application_default", ".gnupg", ".claude", ".codex", ".gemini", "wallet.dat", "Login Data", "Local State", "Cookies.bin", "-password", "keychain", "secretstorage", "/environ"),
 	m(capCredFile, `\.npmrc\b[^\n]{0,120}(?:_authToken|readFile|open\()|(?:readFile\w*|open)\([^)\n]{0,120}\.(?:npmrc|pypirc)\b|_authToken\s*=\s*\(?\[`, ".npmrc", ".pypirc", "_authToken"),
 	m(capEnvHarvest, `JSON\.stringify\(\s*(?:\{[^}\n]*)?process\.env\s*[,)}]|\bObject\.(?:entries|assign)\(\s*(?:\{\},\s*)?process\.env\s*\)|\bObject\.keys\(\s*process\.env\s*\)(?:\s*[^.\s]|\s*\.(?:map|forEach|reduce|filter|join|sort|slice)\b|\s*$)|\.\.\.process\.env\s*[},][^\n]{0,80}(?:body|data|send)|(?:dict|str|json\.dumps|repr)\(\s*(?:dict\()?\s*os\.environ\s*\)|os\.environ\.(?:copy|items)\(\)[^\n]{0,80}(?:json|post|send)|(?:^|[\s;&|(])(?:env|printenv|set)\s*\|\s*(?:curl|base64|nc|wget|gzip)`,
 		"process.env", "os.environ", "env |", "env|", "printenv", "set |", "set|"),
@@ -293,7 +316,31 @@ var obfuscators = []string{"__VareObfuscator__", "pyobfuscate=", "__pyarmor__(",
 
 // reSymbolCode matches programs written in nothing but operators and foreign
 // letters, as JSFuck, aaencode and their relatives produce.
-var reSymbolCode = regexp.MustCompile(`(?:[^\x00-\x7f]{1,2}[\[\]()+=,!{}"]{1,6}){40}|[\[\]()+!]{400}`)
+var reSymbolCode = regexp.MustCompile(`(?:[^\x00-\x7f]{1,2}[\[\]()+=,!{}"]{1,6}){40}`)
+
+// symbolCode returns where such a program starts, or -1.
+func symbolCode(b []byte) int {
+	foreign, run := 0, 0
+	for i, c := range b {
+		switch c {
+		case '[', ']', '(', ')', '+', '!':
+			if run++; run == 400 {
+				return i - 399
+			}
+			continue
+		}
+		run = 0
+		if c >= 0x80 {
+			foreign++
+		}
+	}
+	if foreign >= 40 {
+		if m := reSymbolCode.FindIndex(b); m != nil {
+			return m[0]
+		}
+	}
+	return -1
+}
 
 // reScrambled matches the names that JavaScript scramblers give to everything.
 var reScrambled = regexp.MustCompile(`\b(?:function|const|var|let)\s*\(?_0x[0-9a-f]{3,}`)
@@ -302,8 +349,8 @@ var reScrambled = regexp.MustCompile(`\b(?:function|const|var|let)\s*\(?_0x[0-9a
 // minification: hex-named identifiers, long escape runs and byte arrays that
 // spell out a program.
 func obfuscated(b []byte) (int, bool) {
-	if m := reSymbolCode.FindIndex(b[:min(len(b), 64<<10)]); m != nil {
-		return m[0], true
+	if at := symbolCode(b[:min(len(b), 64<<10)]); at >= 0 {
+		return at, true
 	}
 	hexIdent := []byte("_0x")
 	if n := bytes.Count(b, hexIdent); n >= 30 && n > len(b)/600 {

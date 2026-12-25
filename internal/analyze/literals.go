@@ -24,6 +24,44 @@ var (
 		"rundll32": true, "powershell": true, "powershell.exe": true, "cmd.exe": true, "subprocess": true, "os.system": true}
 )
 
+// splitName finds one of splitNames written in pieces. It looks only where a
+// plus sign stands between two quotes.
+func splitName(b []byte) (hit, bool) {
+	quote := func(i, step int) bool {
+		for i += step; i >= 0 && i < len(b); i += step {
+			switch b[i] {
+			case ' ', '\t', '\n', '\r':
+			default:
+				return b[i] == '"' || b[i] == '\''
+			}
+		}
+		return false
+	}
+	for i := 0; ; i++ {
+		n := bytes.IndexByte(b[i:], '+')
+		if n < 0 {
+			return hit{}, false
+		}
+		i += n
+		if !quote(i, -1) || !quote(i, 1) {
+			continue
+		}
+		from, to := max(0, i-60), min(len(b), i+300)
+		m := reJoined.FindIndex(b[from:to])
+		for m != nil && from+m[1] <= i { // an earlier pair
+			from += m[1]
+			m = reJoined.FindIndex(b[from:to])
+		}
+		if m == nil {
+			continue
+		}
+		if splitNames[notInString.Replace(string(b[from+m[0]:from+m[1]]))] {
+			return hit{from + m[0], from + m[1]}, true
+		}
+		i = max(i, from+m[1]-1)
+	}
+}
+
 const (
 	maxDecoded = 4 << 20 // for one file
 	maxLayers  = 3
@@ -75,12 +113,9 @@ func literals(b []byte, layer int) (capability, map[capability]hit) {
 			hits[capHiddenCode] = at
 		}
 	}
-	for _, m := range reJoined.FindAllIndex(b, 2000) {
-		if splitNames[notInString.Replace(string(b[m[0]:m[1]]))] {
-			caps |= capHiddenName
-			hits[capHiddenName] = hit{m[0], m[1]}
-			break
-		}
+	if h, ok := splitName(b); ok {
+		caps |= capHiddenName
+		hits[capHiddenName] = h
 	}
 	if !caps.has(capHiddenName) {
 		delete(hits, capHiddenName)

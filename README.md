@@ -130,7 +130,7 @@ Measured in December 2026 with samples that were not used to write the rules.
 
 | | Result | 95% interval |
 |---|---|---|
-| Popular packages stopped by mistake | 7 of 2,043 (0.3%) | 0.2–0.7% |
+| Popular packages stopped by mistake | 3 of 1,683 (0.2%) | 0.1–0.5% |
 | Known-malicious npm packages stopped **by the static rules alone** | 233 of 300 (78%) | 73–82% |
 | Hijacked releases of real npm packages stopped **by the static rules alone** | 75 of 82 (91%) | 83–96% |
 | Known-malicious PyPI packages stopped **by the static rules alone** | 226 of 250 (90%) | 86–93% |
