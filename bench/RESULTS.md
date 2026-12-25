@@ -1,5 +1,38 @@
 # Benchmark results
 
+The first section is about the current rules. The sections after it were measured with earlier ones and are kept as they were.
+
+## Current rules, 25 December 2026
+
+Rule set `2026.12.25-1`, which I wrote after reading 126 packages that the previous rules let through, and then 98 more. To test it I set aside 550 packages from the same public dataset, with names that were in neither of the samples I read. I opened none of them, froze the rules, and scanned them with the old and the new rules. No malware feed was used.
+
+| Malware, static rules alone | Previous rules (v0.1.4) | Current rules | 95% interval |
+|---|---|---|---|
+| npm | 153 of 300 (51.0%) | **233 of 300 (77.7%)** | 73–82% |
+| npm without self-publishing spam | 153 of 249 (61.4%) | **182 of 249 (73.1%)** | 67–78% |
+| PyPI | 187 of 250 (74.8%) | **226 of 250 (90.4%)** | 86–93% |
+
+- **One family of spam explains much of the npm gain.** 51 of the 300 packages rename themselves and publish themselves again, and only the new rule for that stops them. They are a nuisance more than a danger, so the second row leaves them out.
+- **The names are new, the authors often are not.** The samples were set aside by name, so many belong to the same campaigns as packages I had read. Expect less against a campaign that is new altogether.
+- The frozen rules stopped 234 of the npm samples. Afterwards I narrowed the pattern for reading the computer's name, because of a false alarm described below, and three of the key words that decide where a pattern is tried. That let one sample through again. The table shows the rules as they are now.
+- One PyPI sample could not be downloaded in the first run. I scanned it later, and both versions let it through.
+- On the packages I read while writing the rules they stop 249 of 300 and 233 of 250. That is not an estimate of anything.
+- In the sample I read, most of what still passes contains no working attack: empty placeholders, files whose payload is missing, or web pages for phishing. The rest hides in ways the rules do not recognise, or in compiled programs.
+
+**Ordinary packages stopped by mistake.** For this I drew random samples from the 8,000 most downloaded packages of each registry, after freezing the rules, partly as wheels and partly as Python source archives. They hold 2,281 different packages. I left out 238 that I had also used while writing the rules.
+
+| | Stopped | Rate | 95% interval |
+|---|---|---|---|
+| Packages not used before | 7 of 2,043 | 0.3% | 0.2–0.7% |
+
+Two of the seven were new: `@posthog/cli`, which I then fixed, and `unsloth-zoo`, a scanner that contains the patterns it looks for. The previous rules stop the other five as well. On another 2,093 popular packages, which I used while writing the rules, 2 are stopped. `hard_benign.sh` stops the same five items as before (Cypress, the Docker and Ollama scripts, PayloadsAllTheThings, and nx because that release was less than 48 hours old).
+
+I also cloned 48 popular repositories through the gateway, with the previous and the current rules. Neither stopped any for its contents, and `yarnpkg/berry` could not be fetched for inspection with either. Security tools remain the exception: they contain the patterns that they look for. Landwaiter's own source is stopped too, and I have not made an exemption for it, because malware could claim it.
+
+**Speed.** The scanner now looks for all its key words in one pass. Over 2,093 popular packages the median scan went from 41 to 30 ms and the 95th percentile from 942 to 245 ms, with more rules. The machine was doing other work at the time.
+
+# Earlier measurements
+
 Measured on 23 December 2026 on an Apple silicon Mac, with sampling seed 3. Intervals are 95% Wilson intervals. They cover sampling error only, not the biases listed below.
 
 ## Ordinary packages stopped by mistake

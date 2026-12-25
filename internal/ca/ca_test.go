@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -153,5 +154,28 @@ func TestBundleContainsCA(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("bundle PEM blocks do not include the CA")
+	}
+}
+
+func TestFirstUseByManyAtOnce(t *testing.T) {
+	for range 20 {
+		dir := t.TempDir()
+		got := make([]*Authority, 8)
+		var wg sync.WaitGroup
+		for i := range got {
+			wg.Go(func() {
+				a, err := Load(dir)
+				if err != nil {
+					t.Error(err)
+				}
+				got[i] = a
+			})
+		}
+		wg.Wait()
+		for _, a := range got {
+			if a == nil || !a.cert.Equal(got[0].cert) {
+				t.Fatal("callers got different authorities")
+			}
+		}
 	}
 }

@@ -5,11 +5,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // capability is something a file appears able to do. Most capabilities are
 // ordinary alone; rules.go decides which combinations matter where.
-type capability uint32
+type capability uint64
 
 const (
 	capNetwork capability = 1 << iota
@@ -37,6 +38,25 @@ const (
 	capCollector
 	capHiddenShell
 	capProgramURL
+	capHiddenName
+	capHiddenCode
+	capFetchRun
+	capFetchProgram
+	capReverseShell
+	capDropHost
+	capBotToken
+	capDetached
+	capUnquarantine
+	capPublicIP
+	capRename
+	capObfuscator
+	capTempProgram
+	capPlainProgram
+	capGivenRequire
+	capDisguised
+	capDecrypt
+	capOffscreenCode
+	capScriptURL
 )
 
 type matcher struct {
@@ -50,11 +70,17 @@ func m(c capability, re string, lits ...string) matcher {
 	return matcher{c, lits, regexp.MustCompile(re)}
 }
 
+var quotedDigits = strings.Split(`"1 "2 "3 "4 "5 "6 "7 "8 "9 '1 '2 '3 '4 '5 '6 '7 '8 '9`, " ")
+
 var matchers = []matcher{
 	m(capNetwork, `\bhttps?\.(?:request|get)\(|\bfetch\(|\baxios\b|XMLHttpRequest|\bnet\.(?:connect|createConnection|Socket)\b|\bdns\.(?:resolve|lookup)|require\(["'](?:https?|node:https?|node-fetch|got|undici|request|ws)["']\)`,
 		"http", "fetch(", "axios", "XMLHttp", "net.", "dns.", "undici", "require("),
 	m(capNetwork, `\burllib\.request|\burlopen\(|\brequests\.(?:get|post|put|Session)\b|\bhttpx\.|\baiohttp\.|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\(`,
 		"urllib", "urlopen", "requests.", "httpx", "aiohttp", "http.client", "socket."),
+	m(capExec, `\bimport subprocess as \w`, "import subprocess as"),
+	m(capNetwork, `\bcurl\s[^\n]{0,100}\s\d{1,3}(?:\.\d{1,3}){3}\b`, "curl "),
+	m(capNetwork, `\brequests\.[sS]ession\(`, "requests."),
+	m(capNetwork, `["'](?:curl|wget|nslookup)(?:\.exe)?["']\s*,|\b(?:nslookup|dig)\s[^\n]{0,80}\$|\bgetaddrinfo\(\s*f["']`, "curl", "wget", "nslookup", "dig ", "getaddrinfo"),
 	m(capNetwork, `(?m)(?:^|[\s;&|("'`+"`"+`])(?:curl|wget)\s+[^\n]*(?:https?:|\$)|Invoke-WebRequest|\bNet\.WebClient\b`, "curl", "wget", "Invoke-Web", "WebClient"),
 	m(capUpload, `method["']?\s*:\s*["'](?:POST|PUT)["']|\brequests\.(?:post|put)\(|\baxios\.(?:post|put)\(|curl\s[^\n]*(?:-X\s*POST|--data|-d\s|-F\s|--upload-file|-T\s)|urlopen\([^\n]*data=`,
 		"POST", "PUT", ".post(", ".put(", "curl", "urlopen"),
@@ -62,10 +88,34 @@ var matchers = []matcher{
 		"child_process", "execSync", "spawn", "subprocess", "os.system", "os.popen", "os.exec", "Deno.Command"),
 	m(capDynamicCode, `\beval\(|\bnew Function\(|\bvm\.(?:runIn|Script)|(?:^|[^.\w])exec\(|\b__import__\(|\bmarshal\.loads\(`,
 		"eval(", "new Function(", "vm.", "exec(", "__import__(", "marshal.loads"),
-	m(capDecode, `Buffer\.from\([^)\n]{1,200},\s*["'](?:base64|hex)["']\)|\batob\(|\bb64decode\(|\bbytes\.fromhex\(|\bzlib\.decompress\(|base64\s+(?:-d|-D|--decode)|FromBase64String`,
-		"Buffer.from(", "atob(", "b64decode", "fromhex", "zlib.decompress", "base64", "FromBase64String"),
-	m(capDecodeExec, `(?:\beval|\bnew Function|(?:^|[^.\w])exec)\(\s*(?:compile\(\s*)?(?:await\s+)?(?:Buffer\.from\([^)\n]*,\s*["'](?:base64|hex)["']|atob\(|(?:__import__\(["'](?:base64|zlib|marshal|codecs)["']\)\.\w+|base64\.b\w*decode|zlib\.decompress|marshal\.loads|bytes\.fromhex|codecs\.decode)\()`,
+	m(capDecode, `Buffer\.from\([^)\n]{1,200},\s*["'](?:base64|hex)["']\)|\batob\(|\bb64decode\(|\bbytes\.fromhex\(|\bzlib\.decompress\(|\bFernet\(|\bchr\(\(*\s*ord\(|base64\s+(?:-d|-D|--decode)|FromBase64String`,
+		"Buffer.from(", "atob(", "b64decode", "fromhex", "zlib.decompress", "Fernet(", "ord(", "base64", "FromBase64String"),
+	m(capDecodeExec, `(?:\beval|\bnew Function|(?:^|[^.\w])exec)\(\s*(?:compile\(\s*)?(?:await\s+)?(?:Buffer\.from\([^)\n]*,\s*["'](?:base64|hex)["']|atob\(|(?:__import__\(["'](?:base64|zlib|marshal|codecs)["']\)\.\w+|base64\.b\w*decode|zlib\.decompress|marshal\.loads|bytes\.fromhex|codecs\.decode|\w*b(?:16|32|64|85)decode)\()`,
 		"eval(", "new Function(", "exec("),
+	m(capDecodeExec, `\bexec\([^\n]{0,60}\bmap\(\s*chr\s*,\s*\[(?:\d{1,3},\s?){20}`, "exec("),
+	m(capDecodeExec, `\bnew Function\(\s*["']\w+["']\s*,\s*(?:Buffer\.from\([^)\n]*,\s*["'](?:base64|hex)["']|atob\()`, "new Function("),
+	// Code from text, handed everything the package can reach.
+	m(capGivenRequire, `\bglobal\[["']\w+["']\]\s*=\s*require\s*[;,)]`, "global["),
+	m(capGivenRequire, `\bnew Function\([^;\n]{0,200}\)\s*;?\s*\w{0,20}\(\s*require\s*\)`, "new Function("),
+	// The decoder under another name.
+	m(capDecodeExec, `\bexec\(\s*(?:\w+\(\s*){1,3}b?["'][A-Za-z0-9+/=]{100}`, "exec("),
+	// A program spelled out as numbers.
+	m(capDecodeExec, `\beval\([^\n]{0,300}\(\[(?:\d{1,3},\s?){40}`, "eval("),
+	m(capFetchRun, `\bexec\(\s*(?:\w+\(\s*)?\w*(?:urlopen|requests\.get|httpx\.get)\(`, "exec("),
+	m(capFetchRun, `=>\s*\{?\s*eval\(\s*\w+(?:\.(?:data|body|text))?\s*\)|\beval\(\s*(?:body|\w+\.(?:data|body|responseText))\s*\)|\bnew Function\([^)\n]{0,80}\.(?:data|body)\b[^)\n]{0,20}\)`, "eval(", "new Function("),
+	m(capFetchRun, `\beval\(\s*(?:JSON\.parse\(\s*\w+\s*\)\.\w+|\w+\.(?:data|body)\.\w+)\s*\)`, "eval("),
+	m(capGivenRequire, `readFile\([^;]{0,200}\{\s*eval\(`, "eval("),
+	m(capFetchProgram, `(?:curl|wget|Invoke-WebRequest|\biwr)\b[^\n]{0,300}(?:chmod\s+(?:\+x|[0-7]*7[0-7]*)\s[^\n]{0,200}(?:&&|;)|\.(?:exe|bat|cmd|scr|vbs)\b[^\n]{0,80}&&\s*(?:start\b|["'\\%.]))`, "curl", "wget", "Invoke-WebRequest", "iwr"),
+	m(capFetchProgram, `\bcurl(?:\.exe)?\s[^\n]{0,40}https?://[^\s"']{4,200}\.(?:exe|bat|cmd|scr|vbs)\b`, "curl"),
+	m(capReverseShell, `\breverse-shell\.sh/|\bmkfifo\s[^\n]*\|\s*(?:nc|ncat|telnet)\b|\b(?:ba|z|k|da)?sh\s+-i\b[^\n]{0,40}/dev/tcp/|\b(?:nc|ncat)\s+(?:-\w+\s+)*-\w*e\w*\s+/?\w|\bdup2\(\s*(?:s|so|sock\w*|client|conn\w*)\.fileno\(\)|\b(?:client|sock\w*|conn\w*)\.pipe\(\s*\w+\.stdin\s*\)`,
+		"reverse-shell.sh", "mkfifo", "/dev/tcp/", "nc -", "ncat -", "dup2(", ".stdin"),
+	m(capDropHost, `cdn\.discordapp\.com/attachments|\bpastebin\.\w+/(?:view/)?raw|\brentry\.co/\w+/raw|\bpaste\.[\w.-]+/(?:raw/|[\w/]+/raw\b)|\bhastebin\.com/raw`, "discordapp", "pastebin", "rentry", "paste.", "hastebin"),
+	m(capBotToken, `["']\d{8,10}:AA[\w-]{33}["']`, ":AA"),
+	m(capDetached, `detached["']?\s*:\s*(?:true|!0)`, "detached"),
+	m(capUnquarantine, `\bxattr\s+-(?:c|cr|rc|d|dr|rd)\b`, "xattr"),
+	m(capPublicIP, `["'](?:[1-9]\d?|1[013-9]\d|12[0-689]|2[01]\d|22[0-3])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}["']`, quotedDigits...),
+	m(capPublicIP, `\bcurl\s[^\n]{0,100}\s(?:[1-9]\d?|1[013-9]\d|12[0-689]|2[01]\d|22[0-3])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`, "curl "),
+	m(capRename, `\b\w*(?:package|pkg|json|manifest)\w*(?:\.name|\[["']name["']\])\s*=[^=]`, ".name =", ".name=", "[\"name\"]", "['name']"),
 	m(capDecodeExec, `base64\s+(?:-d|-D|--decode)[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b`,
 		"base64"),
 	m(capDecodeExec, `(?i)\bpowershell[^\n]{0,200}\s-e(?:n|nc|ncodedcommand)?["'\s,]+[a-z0-9+/=]{40}`,
@@ -74,11 +124,18 @@ var matchers = []matcher{
 	m(capPipeShell, `(?i)\b(?:iex|invoke-expression)\b[^\n]{0,120}(?:downloadstring|\birm\b|\biwr\b|invoke-(?:webrequest|restmethod))|(?:\birm\b|\biwr\b|invoke-(?:webrequest|restmethod))[^\n|]{0,200}\|\s*iex\b`,
 		"iex", "IEX", "nvoke-Expression", "nvoke-expression"),
 	m(capObfuscated, `require\(\s*String\.fromCharCode\(`, "String.fromCharCode"),
+	m(capTempProgram, `["'](?:/var)?/tmp/[\w./-]+\.(?:pyz?|sh|js|bin)["']`, "/tmp/"),
+	m(capScriptURL, `["'`+"`"+`]https?://[^\s"'`+"`"+`<>]{4,200}\.(?:pyz?|sh|js|bin)["'`+"`"+`]`, "http://", "https://"),
+	m(capPlainProgram, `["'`+"`"+`]http://[^\s"'`+"`"+`<>]{4,200}\.(?:exe|scr|vbs|bat|cmd|msi|ps1|pyz)\b`, "http://"),
+	m(capDisguised, `\bchmod\s+(?:\+x|[0-7]*7[0-7]*)\s+\S+\.(?:txt|dat|png|jpe?g|gif|ico|md|json)\b`, "chmod "),
+	m(capDecrypt, `\bcreateDecipher(?:iv)?\(|\bAES\.new\(|\bFernet\(`, "createDecipher", "AES.new(", "Fernet("),
 	m(capProgramURL, `https?://[^\s"'`+"`"+`<>]{4,200}\.(?:exe|scr|vbs|bat|msi|ps1)\b`, ".exe", ".scr", ".vbs", ".bat", ".msi", ".ps1"),
 	m(capHiddenShell, `(?i)\bpowershell[^\n]{0,200}-w(?:indowstyle)?\s+hidden|CREATE_NO_WINDOW|windowsHide["']?\s*:\s*true[^\n]{0,120}detached|detached["']?\s*:\s*true[^\n]{0,120}windowsHide`,
 		"owershell", "owerShell", "OWERSHELL", "CREATE_NO_WINDOW", "windowsHide"),
 	// Base64 of "http://" and "https://": an address someone chose to hide.
 	m(capEncodedURL, `["'`+"`"+`](?:aHR0cHM6Ly|aHR0cDovL)[A-Za-z0-9+/_-]*={0,2}["'`+"`"+`]`, "aHR0c"),
+	m(capCredFile, `\bbrowser_cookie3\b|\bCryptUnprotectData\(`, "browser_cookie3", "CryptUnprotectData"),
+	m(capExfilHost, `\bfrom dhooks import\b|\bfrom discord_webhook import\b`, "dhooks", "discord_webhook"),
 	m(capCredFile, `\.ssh[/\\"',\s)]+(?:id_|config|known_hosts|authorized)?|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|Cookies\.binarycookies|\bfind-(?:generic|internet)-password\b|dump-keychain|login\.keychain|\bsecretstorage\b|/proc/(?:self|\d+|\*|\$\{?\w+\}?)/environ`,
 		".ssh", "id_rsa", "id_ed25519", "id_ecdsa", ".aws", "hosts", "config.json", ".netrc", ".git-credentials", ".kube", "application_default", ".gnupg", ".credentials", "auth", "oauth_creds", "wallet.dat", "Login Data", "Local State", "Cookies", "-password", "keychain", "secretstorage", "environ"),
 	m(capCredFile, `\.npmrc\b[^\n]{0,120}(?:_authToken|readFile|open\()|(?:readFile\w*|open)\([^)\n]{0,120}\.(?:npmrc|pypirc)\b|_authToken\s*=\s*\(?\[`, ".npmrc", ".pypirc", "_authToken"),
@@ -90,9 +147,10 @@ var matchers = []matcher{
 		"discord", "telegram", "pastebin", "transfer.sh", "file.io", "gofile", "anonfiles", "trycloudflare", "ix.io"),
 	// Services that exist to receive a single hidden callback.
 	m(capCollector, collectorHosts,
-		"webhook.site", ".oast", ".interact", "oastify", "burpcollab", "requestbin", "pipedream", "ngrok", "hookbin", "beeceptor", "canarytokens"),
-	m(capRawIP, `https?://(?:[1-9]\d?|1[013-9]\d|12[0-689]|2[0-4]\d|25[0-5])(?:\.\d{1,3}){3}(?::\d+)?/`, "http://", "https://"),
+		"webhook.site", ".oast", ".interact", "oastify", "burpcollab", "requestbin", "requestcatcher", "dnslog", "ceye.io", "pipedream", "ngrok", "hookbin", "beeceptor", "canarytokens"),
+	m(capRawIP, `https?://(?:[1-9]\d?|1[013-9]\d|12[0-689]|2[0-4]\d|25[0-5])(?:\.\d{1,3}){3}(?::\d+)?["'/]`, "http://", "https://"),
 	m(capMetadataSvc, `169\.254\.169\.254|metadata\.google\.internal|169\.254\.170\.2`, "169.254", "metadata.google"),
+	m(capPersist, `Start Menu[^\n]{0,60}Startup|Programs[/\\]+Startup\b`, "Startup"),
 	m(capPersist, `crontab\s+-|/etc/cron|Library/Launch(?:Agents|Daemons)|systemctl\s+(?:--user\s+)?enable|/etc/systemd/system|\.config/systemd/user|\.config/autostart|authorized_keys|CurrentVersion\\+Run\b|schtasks\s+/create`,
 		"cron", "LaunchAgents", "LaunchDaemons", "systemctl", "systemd", "autostart", "authorized_keys", "CurrentVersion", "schtasks"),
 	m(capPipeShell, `(?:curl|wget)\s[^\n|;]*\|\s*(?:sudo\s+)?(?:-E\s+)?(?:ba|z|da)?sh\b|(?:ba|z)?sh\s+(?:-c\s+)?["']?(?:<\(|\$\()\s*(?:curl|wget)|(?:curl|wget)\s[^\n|;]*\|\s*(?:sudo\s+)?(?:python3?|node|perl|ruby)\b`,
@@ -105,9 +163,10 @@ var matchers = []matcher{
 		"--dangerously", "--yolo", "--trust-all"),
 	m(capPublish, `\bnpm\s+publish\b|/-/npm/v1/tokens|/-/whoami|\btwine\s+upload\b|\.github/workflows/[^\n]{0,80}(?:writeFile|\.ya?ml["'])`,
 		"publish", "/-/npm", "/-/whoami", "twine", ".github/workflows"),
-	m(capHostInfo, `\bos\.(?:hostname|userInfo|networkInterfaces)\(\)|\bsocket\.gethostname\(\)|\bgetpass\.getuser\(\)|\bplatform\.node\(\)|\$\(\s*(?:whoami|hostname|id)\s*\)|`+"`(?:whoami|hostname)`",
-		"os.hostname", "userInfo", "networkInterfaces", "gethostname", "getuser", "platform.node", "whoami", "hostname", "$(id"),
+	m(capHostInfo, `[\w$)]\.(?:hostname|userInfo|networkInterfaces)\(\)|\bsocket\.(?:gethostname|getfqdn)\(\)|\bos\.getlogin\(\)|https?://(?:ipinfo\.io|api\.ipify\.org|ipapi\.co|ifconfig\.me|ip-api\.com)\b|\bgetpass\.getuser\(\)|\bplatform\.node\(\)|\$\(\s*(?:whoami|hostname|id)\s*[;)]|\b(?:exec\w*|check_output|getoutput|run|call|[pP]open|system|spawn\w*)\(\s*\[?\s*["'](?:whoami|hostname)["'\s]|\b(?:getenv|environ\.get)\(["'](?:USER|USERNAME|COMPUTERNAME)["']|`+"`(?:whoami|hostname)`",
+		".hostname(", "userInfo", "networkInterfaces", "gethostname", "getfqdn", "getlogin", "://ip", "://api.ipify", "://ifconfig", "getuser", "platform.node", "whoami", "hostname", "$(id", "USER", "COMPUTERNAME"),
 	// Code pushed past the right edge of an editor.
+	m(capOffscreenCode, `[;})\]][ \t]{150,}(?:global\b|eval\(|exec\(|\(function|require\(|import\s|(?:var|let|const)\s)`, strings.Repeat(" ", 100)),
 	m(capHidden, `\S[ \t]{150,}\S`, strings.Repeat(" ", 100)),
 }
 
@@ -116,15 +175,27 @@ type hit struct {
 }
 
 // scan returns the capabilities found in b with the first location of each.
-func scan(b []byte) (capability, map[capability]hit) {
+func scan(b []byte) (capability, map[capability]hit) { return scanLayer(b, 0) }
+
+var matcherFinder = sync.OnceValue(func() *finder {
+	lits := make([][]string, len(matchers))
+	for i, m := range matchers {
+		lits[i] = m.lits
+	}
+	return newFinder(lits)
+})
+
+// scanLayer does the same for text that was encoded layer times.
+func scanLayer(b []byte, layer int) (capability, map[capability]hit) {
 	var caps capability
 	hits := map[capability]hit{}
+	near := matcherFinder().windows(b)
 	for i := range matchers {
 		mt := &matchers[i]
 		if caps&mt.cap != 0 {
 			continue
 		}
-		for _, w := range windows(b, mt.lits) {
+		for _, w := range near[i] {
 			if loc := mt.re.FindIndex(b[w.off:w.end]); loc != nil {
 				caps |= mt.cap
 				hits[mt.cap] = hit{w.off + loc[0], w.off + loc[1]}
@@ -136,62 +207,94 @@ func scan(b []byte) (capability, map[capability]hit) {
 		caps |= capObfuscated
 		hits[capObfuscated] = hit{off, min(off+80, len(b))}
 	}
+	for _, tool := range obfuscators {
+		if i := bytes.Index(b, []byte(tool)); i >= 0 {
+			caps |= capObfuscated | capObfuscator
+			hits[capObfuscator] = hit{i, i + len(tool)}
+			if _, ok := hits[capObfuscated]; !ok {
+				hits[capObfuscated] = hits[capObfuscator]
+			}
+			break
+		}
+	}
+	more, where := literals(b, layer)
+	caps |= more
+	for c, h := range where {
+		hits[c] = h
+	}
 	return caps, hits
 }
 
 // margin is how far a match may extend either side of its literal.
 const margin = 400
 
-// windows returns the merged neighbourhoods of every literal, so that regular
-// expressions run over a small part of large or minified files.
-func windows(b []byte, lits []string) []hit {
-	var ws []hit
-	for _, l := range lits {
-		for off := 0; ; {
-			i := bytes.Index(b[off:], []byte(l))
-			if i < 0 {
-				break
+// finder looks for the literals of many patterns in one pass, which is most of
+// the work of a scan. Regular expressions then run only around what it found, a
+// small part of large or minified files.
+type finder struct {
+	pairs [1 << 16][]literal // by their first two bytes
+	n     int
+}
+
+type literal struct {
+	text string
+	of   []int // the patterns that wait for it
+}
+
+func newFinder(lits [][]string) *finder {
+	f := &finder{n: len(lits)}
+	for i, ls := range lits {
+		for _, l := range ls {
+			p := &f.pairs[uint16(l[0])<<8|uint16(l[1])]
+			at := slices.IndexFunc(*p, func(x literal) bool { return x.text == l })
+			if at < 0 {
+				at = len(*p)
+				*p = append(*p, literal{text: l})
 			}
-			at := off + i
-			w := hit{max(0, at-margin), min(len(b), at+len(l)+margin)}
-			if n := len(ws); n > 0 && w.off <= ws[n-1].end && w.off >= ws[n-1].off {
-				ws[n-1].end = max(ws[n-1].end, w.end)
-			} else {
-				ws = append(ws, w)
-			}
-			off = at + len(l)
+			(*p)[at].of = append((*p)[at].of, i)
 		}
 	}
-	if len(ws) < 2 {
-		return ws
-	}
-	slices.SortFunc(ws, func(a, b hit) int { return a.off - b.off })
-	out := ws[:1]
-	for _, w := range ws[1:] {
-		if last := &out[len(out)-1]; w.off <= last.end {
-			last.end = max(last.end, w.end)
-		} else {
-			out = append(out, w)
+	return f
+}
+
+// windows returns, for each pattern, the parts of b around its literals.
+func (f *finder) windows(b []byte) [][]hit {
+	out := make([][]hit, f.n)
+	for at := 0; at+1 < len(b); at++ {
+		for _, l := range f.pairs[uint16(b[at])<<8|uint16(b[at+1])] {
+			if len(b)-at < len(l.text) || string(b[at:at+len(l.text)]) != l.text {
+				continue
+			}
+			w := hit{max(0, at-margin), min(len(b), at+len(l.text)+margin)}
+			for _, m := range l.of {
+				if n := len(out[m]); n > 0 && w.off <= out[m][n-1].end {
+					out[m][n-1].end = max(out[m][n-1].end, w.end)
+				} else {
+					out[m] = append(out[m], w)
+				}
+			}
 		}
 	}
 	return out
 }
 
-// obfuscators are marks left by tools whose only use is to conceal Python.
-var obfuscators = []string{"__VareObfuscator__", "pyobfuscate=", "__pyarmor__(", "Obfuscated with PyObfuscate", "_ = lambda __ : __import__('zlib')"}
+// obfuscators are marks left by tools whose only use is to conceal code.
+var obfuscators = []string{"__VareObfuscator__", "pyobfuscate=", "__pyarmor__(", "Obfuscated with PyObfuscate", "Obfuscated by J2TEAM", "Error: the code has been tampered!", "_ = lambda __ : __import__('zlib')"}
+
+// reSymbolCode matches programs written in nothing but operators and foreign
+// letters, as JSFuck, aaencode and their relatives produce.
+var reSymbolCode = regexp.MustCompile(`(?:[^\x00-\x7f]{1,2}[\[\]()+=,!{}"]{1,6}){40}|[\[\]()+!]{400}`)
 
 // obfuscated looks for machine-generated concealment, which differs from
 // minification: hex-named identifiers, long escape runs and byte arrays that
 // spell out a program.
 func obfuscated(b []byte) (int, bool) {
+	if m := reSymbolCode.FindIndex(b[:min(len(b), 64<<10)]); m != nil {
+		return m[0], true
+	}
 	hexIdent := []byte("_0x")
 	if n := bytes.Count(b, hexIdent); n >= 30 && n > len(b)/600 {
 		return bytes.Index(b, hexIdent), true
-	}
-	for _, tool := range obfuscators {
-		if i := bytes.Index(b, []byte(tool)); i >= 0 {
-			return i, true
-		}
 	}
 	for off := 0; ; {
 		i := bytes.Index(b[off:], []byte(`\x`))
@@ -215,7 +318,7 @@ func (c capability) has(want capability) bool { return c&want == want }
 func (c capability) any(of capability) bool   { return c&of != 0 }
 
 // collectorHosts are services that hand out throwaway addresses to receive data.
-const collectorHosts = `webhook\.site|\.(?:oast|interact)\.(?:fun|pro|live|site|online|me|sh)\b|\boastify\.com|burpcollaborator|requestbin|pipedream\.net|\.ngrok(?:-free)?\.(?:io|app|dev)|hookbin|beeceptor\.com|\bcanarytokens\b`
+const collectorHosts = `webhook\.site|\.(?:oast|interact)\.(?:fun|pro|live|site|online|me|sh)\b|\boastify\.com|burpcollaborator|requestbin|\brequestcatcher\.com|\bdnslog\.\w+|\bceye\.io|pipedream\.net|\.ngrok(?:-free)?\.(?:io|app|dev)|hookbin|beeceptor\.com|\bcanarytokens\b`
 
 var reCollector = regexp.MustCompile("(?i)" + collectorHosts)
 

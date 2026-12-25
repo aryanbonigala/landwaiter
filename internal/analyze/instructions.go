@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"regexp"
+	"sync"
 
 	"github.com/aryanbonigala/landwaiter/internal/artifact"
 )
@@ -29,11 +30,20 @@ var phrases = []phrase{
 		regexp.MustCompile(`(?:curl|wget)\s[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b`), Medium, Info, []string{"curl", "wget"}},
 }
 
+var phraseFinder = sync.OnceValue(func() *finder {
+	lits := make([][]string, len(phrases))
+	for i, p := range phrases {
+		lits[i] = p.lits
+	}
+	return newFinder(lits)
+})
+
 func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 	lower := asciiLower(e.Data)
-	for _, p := range phrases {
+	near := phraseFinder().windows(lower)
+	for i, p := range phrases {
 		var loc []int
-		for _, w := range windows(lower, p.lits) {
+		for _, w := range near[i] {
 			if loc = p.re.FindIndex(e.Data[w.off:w.end]); loc != nil {
 				loc[0], loc[1] = loc[0]+w.off, loc[1]+w.off
 				break
