@@ -58,6 +58,7 @@ const (
 	capOffscreenCode
 	capScriptURL
 	capScrambled
+	capUsesFile
 )
 
 type matcher struct {
@@ -108,8 +109,10 @@ var matchers = []matcher{
 	m(capGivenRequire, `readFile\([^;]{0,200}\{\s*eval\(`, "eval("),
 	m(capFetchProgram, `(?:curl|wget|Invoke-WebRequest|\biwr)\b[^\n]{0,300}(?:chmod\s+(?:\+x|[0-7]*7[0-7]*)\s[^\n]{0,200}(?:&&|;)|\.(?:exe|bat|cmd|scr|vbs)\b[^\n]{0,80}&&\s*(?:start\b|["'\\%.]))`, "curl", "wget", "Invoke-WebRequest", "iwr"),
 	m(capFetchProgram, `\bcurl(?:\.exe)?\s[^\n]{0,40}https?://[^\s"']{4,200}\.(?:exe|scr|vbs)\b`, "curl"),
-	m(capReverseShell, `\breverse-shell\.sh/|\bmkfifo\s[^\n]*\|\s*(?:nc|ncat|telnet)\b|\b(?:ba|z|k|da)?sh\s+-i\b[^\n]{0,40}/dev/tcp/|\b(?:nc|ncat)\s+(?:-\w+\s+)*-\w*e\w*\s+/?\w|\bdup2\(\s*(?:s|so|sock\w*|client|conn\w*)\.fileno\(\)|\b(?:client|sock\w*|conn\w*)\.pipe\(\s*\w+\.stdin\s*\)`,
-		"reverse-shell.sh", "mkfifo", "/dev/tcp/", "nc -", "ncat -", "dup2(", ".stdin"),
+	m(capUsesFile, `\b(?:readFile\w*|createReadStream|copyFile\w*|cpSync|readdir\w*|read_text|read_bytes|expanduser|copytree|copyfile|copy2?|open|glob|listdir|walk)\(|(?:^|[\s;&|("'`+"`"+`])(?:cat|cp|ln|mv|tar|zip|scp|rsync|base64|gzip|curl|head|tee|security)\s`,
+		"readFile", "createReadStream", "copy", "cpSync", "readdir", "read_text", "read_bytes", "expanduser", "open(", "glob(", "listdir", "walk(", "cat ", "cp ", "ln ", "mv ", "tar ", "zip ", "rsync ", "base64 ", "curl ", "head ", "tee ", "security "),
+	m(capReverseShell, `\breverse-shell\.sh/|\bmkfifo\s[^\n]*\|\s*(?:nc|ncat|telnet)\b|\b(?:ba|z|k|da)?sh\s+-i\b[^\n]{0,40}/dev/tcp/|\b(?:nc|ncat)\s[^\n;|&]{0,80}-\w*[ec]\w*\s+["']?(?:(?:/usr)?/bin/\w+|(?:ba|z|k|da)?sh\b|cmd\b|powershell)|\bdup2\(\s*(?:s|so|sock\w*|client|conn\w*)\.fileno\(\)|["'](?:(?:/usr)?/bin/)?(?:(?:ba|z|k|da)?sh|cmd(?:\.exe)?|powershell(?:\.exe)?)["'](?s:.{0,800}?)\b(?:client|sock\w*|conn\w*)\.pipe\(\s*\w+\.stdin\s*\)`,
+		"reverse-shell.sh", "mkfifo", "/dev/tcp/", "nc -", "ncat -", "-e /bin/", "-c /bin/", "dup2(", ".stdin"),
 	m(capDropHost, `cdn\.discordapp\.com/attachments|\bpastebin\.\w+/(?:view/)?raw|\brentry\.co/\w+/raw|\bpaste\.[\w.-]+/(?:raw/|[\w/]+/raw\b)|\bhastebin\.com/raw`, "discordapp", "pastebin", "rentry", "paste.", "hastebin"),
 	m(capBotToken, `["']\d{8,10}:AA[\w-]{33}["']`, ":AA"),
 	// Not when some of the output is kept: stdio: ['ignore', 'ignore', stderr].

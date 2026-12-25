@@ -118,7 +118,7 @@ var rules = []rule{
 	{id: "exec.decrypted-install", title: "code that runs during installation decrypts something", category: "obfuscation",
 		all: capDecrypt, any: capNetwork | capExec | capDynamicCode, when: onInstall, sev: High, correlated: true, fix: fixReview},
 	{id: "credential.install", title: "code that runs during installation touches private keys or saved passwords", category: "credential-access",
-		all: capCredFile, when: onInstall, sev: High, fix: fixReview},
+		all: capCredFile, any: capUsesFile | capNetwork | capExec, when: onInstall, sev: High, correlated: true, fix: fixReview},
 	{id: "obfuscation.offscreen-code", title: "code continues far past the right edge of the screen, where nobody sees it", category: "concealment",
 		all: capOffscreenCode, when: onImport, sev: High, fix: fixReview},
 	{id: "obfuscation.import", title: "code was scrambled so that people cannot read it", category: "obfuscation",
