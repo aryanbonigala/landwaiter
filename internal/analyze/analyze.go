@@ -187,7 +187,7 @@ func (a *analysis) file(e *artifact.Entry) {
 		if r.id == "beacon.install" && a.ref.Kind == artifact.File {
 			sev = Low // installers look at the machine they are installing on
 		}
-		if r.id == "exec.fetched-import" && devLoader(e.Data, caps) {
+		if r.id == "exec.fetched-import" && a.ref.Kind == artifact.NPM && devLoaders.MatchString(a.ref.Source) && reDevEval.Match(e.Data) {
 			sev = Medium
 		}
 		if r.correlated && sev == Critical && !close(r, caps, hits) {
@@ -203,15 +203,13 @@ func (a *analysis) file(e *artifact.Entry) {
 	}
 }
 
-var reFixedFetch = regexp.MustCompile(`\b(?:fetch|get|request|open|axios)\(\s*(?:["'\w]+,\s*)?["'` + "`" + `]https?://[^l1\[]`)
+// devLoaders are packages that bring the loader React Native uses during
+// development, which runs what the developer's own machine sends. Expo and
+// Reanimated need them. The address is where the package was downloaded, so
+// that no other package can claim to be one.
+var devLoaders = regexp.MustCompile(`^https://registry\.(?:npmjs\.org|yarnpkg\.com)/(?:@expo/log-box|expo-sqlite|react-native-worklets)/-/`)
 
-// devLoader reports whether code looks like the loader that React Native uses
-// during development. It runs what the developer's own machine sends, and comes
-// with Expo and Reanimated. A fixed address or anything concealed rules it out.
-func devLoader(b []byte, caps capability) bool {
-	return bytes.Contains(b, []byte("valWithSourceUrl")) && !reFixedFetch.Match(b) &&
-		!caps.any(capEncodedURL|capRawIP|capPublicIP|capObfuscated|capHiddenCode|capHiddenName|capScrambled|capExfilHost|capDropHost)
-}
+var reDevEval = regexp.MustCompile(`\bglobalEvalWithSourceUrl\(\w+,\s*\w+\)|\bglobalThis\.evalWithSourceUrl\(\w+,\s*\w+\)|\breturn eval\(body\);\s*throw new Error\(.Failed to load split bundle from URL:`)
 
 // close reports whether the capabilities a rule combines occur near each other.
 func close(r rule, caps capability, hits map[capability]hit) bool {
@@ -247,8 +245,8 @@ func excerpt(b []byte, h hit) string {
 }
 
 // maxBlank different invisible characters in a row have no use in a program.
-// One that repeats cannot hold anything: React pads labels that way.
-const maxBlank = 24
+// One that repeats does not count: React pads labels that way.
+const maxBlank = 8
 
 // hiddenText finds characters that make a file read differently to a person
 // than to a machine.

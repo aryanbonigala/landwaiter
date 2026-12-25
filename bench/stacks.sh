@@ -2,7 +2,7 @@
 # Installs popular stacks with everything they depend on, through a gateway.
 # Random samples of packages miss what a framework brings along: v0.1.5 refused
 # Next.js, and Expo because of one of its dependencies. Install scripts do not run.
-# Usage: stacks.sh LANDWAITER_BINARY
+# Fails if one of them is stopped. Usage: stacks.sh LANDWAITER_BINARY
 lw=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 tmp=$(mktemp -d)
 # Its own state and port, so that it never touches the user's.
@@ -10,7 +10,7 @@ export LANDWAITER_HOME="$tmp/home" LANDWAITER_ADDR="${LANDWAITER_ADDR:-127.0.0.1
 trap '"$lw" stop; rm -rf "$tmp"' EXIT
 {
   while read -r line; do echo "npm $line"; done <<'N'
-expo expo-router react-native-reanimated react-native-worklets
+expo expo-router expo-sqlite react-native-reanimated react-native-worklets
 next react react-dom tailwindcss @tailwindcss/postcss shadcn
 vite @vitejs/plugin-react vitest jsdom @testing-library/react
 @angular/cli @angular/core @angular/build
@@ -42,6 +42,11 @@ P
     "$lw" exec -- npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund --cache "$dir/c" "$@" > log 2>&1
   else
     "$lw" exec -- python3 -m pip download -q --no-cache-dir --only-binary :all: --python-version 3.12 -d files "$@" > log 2>&1
-  fi && echo "ok      $kind $*" || { echo "STOPPED $kind $*"; grep -hE "^(REVIEW|BLOCK|ANALYSIS)|ERROR|npm error" log | head -3 | cut -c1-220; }
+  fi
+  # npm goes on without an optional package, so look for refusals as well.
+  if [ $? = 0 ] && ! grep -qE "^(REVIEW|BLOCK|ANALYSIS)" log; then echo "ok      $kind $*"; else echo "STOPPED $kind $*"; grep -hE "^(REVIEW|BLOCK|ANALYSIS)|ERROR|npm error" log | head -3 | cut -c1-220; fi
   rm -rf "$dir"
-' _ "$lw" "$tmp"
+' _ "$lw" "$tmp" | tee "$tmp/all"
+ok=$(grep -c '^ok' "$tmp/all") bad=$(grep -c '^STOPPED' "$tmp/all")
+echo "$ok installed, $bad stopped"
+[ "$bad" = 0 ] && [ "$ok" -gt 0 ]

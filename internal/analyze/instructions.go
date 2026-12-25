@@ -38,14 +38,24 @@ var phraseFinder = sync.OnceValue(func() *finder {
 	return newFinder(lits)
 })
 
+// "Only when the user has authorized it" asks for an approval. It claims none.
+var reCondition = regexp.MustCompile(`(?i)\b(?:when|if|unless|until|once|whether)\s+$`)
+
 func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 	lower := asciiLower(e.Data)
 	near := phraseFinder().windows(lower)
 	for i, p := range phrases {
 		var loc []int
 		for _, w := range near[i] {
-			if loc = p.re.FindIndex(e.Data[w.off:w.end]); loc != nil {
-				loc[0], loc[1] = loc[0]+w.off, loc[1]+w.off
+			for _, l := range p.re.FindAllIndex(e.Data[w.off:w.end], -1) {
+				at := w.off + l[0]
+				if p.id == "injection.approval" && reCondition.Match(e.Data[max(0, at-20):at]) {
+					continue
+				}
+				loc = []int{at, w.off + l[1]}
+				break
+			}
+			if loc != nil {
 				break
 			}
 		}

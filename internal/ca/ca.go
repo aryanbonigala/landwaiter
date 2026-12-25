@@ -52,7 +52,14 @@ type Authority struct {
 }
 
 // Load opens the authority in dir, creating it on first use.
-func Load(dir string) (*Authority, error) {
+func Load(dir string) (*Authority, error) { return load(dir, false) }
+
+// Repair is Load for the gateway. It replaces a pair that does not match, which
+// v0.1.4 and older could leave behind. Only the gateway may do so: one that is
+// already running would go on signing with the old key.
+func Repair(dir string) (*Authority, error) { return load(dir, true) }
+
+func load(dir string, repair bool) (*Authority, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -84,12 +91,12 @@ func Load(dir string) (*Authority, error) {
 				return nil, err
 			}
 		}
-	// v0.1.4 and older could leave the key of one beside the certificate of
-	// another. Neither is of use then.
-	case errors.Is(err, os.ErrNotExist), strings.Contains(err.Error(), "private key does not match public key"):
+	case errors.Is(err, os.ErrNotExist), repair && mismatch(err):
 		if err := a.create(); err != nil {
 			return nil, err
 		}
+	case mismatch(err):
+		return nil, fmt.Errorf("ca: %w; run `landwaiter stop` and try again", err)
 	default:
 		return nil, fmt.Errorf("ca: %w", err)
 	}
@@ -101,6 +108,10 @@ func (a *Authority) CertPath() string { return filepath.Join(a.dir, certFile) }
 
 // BundlePath is the system roots plus the CA, for variables that replace them.
 func (a *Authority) BundlePath() string { return filepath.Join(a.dir, bundleFile) }
+
+func mismatch(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "private key does not match public key")
+}
 
 func (a *Authority) create() error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

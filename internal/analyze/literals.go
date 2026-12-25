@@ -136,13 +136,12 @@ func decode(s []byte) []byte {
 	if err != nil || len(out) < 4 {
 		return nil
 	}
-	if !utf8.Valid(out) {
-		return nil
-	}
-	for _, c := range out[:min(len(out), 400)] {
-		if c == 0x7f || c < ' ' && c != '\n' && c != '\r' && c != '\t' {
+	for i := 0; i < min(len(out), 400); {
+		r, n := utf8.DecodeRune(out[i:])
+		if r == utf8.RuneError && n <= 1 || r == 0x7f || r < ' ' && r != '\n' && r != '\r' && r != '\t' {
 			return nil
 		}
+		i += n
 	}
 	return out
 }

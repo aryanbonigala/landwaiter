@@ -126,11 +126,11 @@ A quiet run never approves anything. You can also have this done [automatically]
 
 ## How well it works
 
-Measured in December 2026 with samples that were not used to write the rules.
+Measured in December 2026 with samples that were not used to write the rules. The malware rows are first measurements, made with rule sets shortly before v0.1.5. v0.1.6 stops as many of the same samples or more.
 
 | | Result | 95% interval |
 |---|---|---|
-| Popular packages stopped by mistake | 15 of 5,043 (0.3%) | 0.2–0.5% |
+| Popular packages stopped by mistake (v0.1.6) | 4 of 788 (0.5%) | 0.2–1.3% |
 | Known-malicious npm packages stopped **by the static rules alone** | 233 of 300 (78%) | 73–82% |
 | Hijacked releases of real npm packages stopped **by the static rules alone** | 75 of 82 (91%) | 83–96% |
 | Known-malicious PyPI packages stopped **by the static rules alone** | 226 of 250 (90%) | 86–93% |

@@ -104,7 +104,7 @@ var (
 	// Only as a command. The script of yarn mentions "npm install -g" in a comment.
 	reGlobalInstall = regexp.MustCompile(`(?:^|&&|\|\||;)\s*(?:sudo\s+)?npm\s+(?:(?:i|install|add)\s(?:[^;&|]*\s)?(?:-g|--global)(?:\s|$)|(?:-g|--global)\s+(?:i|install|add)\s)`)
 	reForeign       = regexp.MustCompile(`(?i)^(?:git\+)?https?://`)
-	reKnownForge    = regexp.MustCompile(`(?i)^(?:git\+)?https?://(?:[\w.-]+\.)?(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|npmjs\.org|yarnpkg\.com|npmmirror\.com|jsr\.io|cdn\.sheetjs\.com)/`)
+	reKnownForge    = regexp.MustCompile(`(?i)^(?:git\+)?https?://(?:[^/@\s]+@)?(?:[\w.-]+\.)?(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|codeberg\.org|git\.sr\.ht|npmjs\.org|yarnpkg\.com|npmmirror\.com|jsr\.io|cdn\.sheetjs\.com)/`)
 )
 
 var reLocalImport = regexp.MustCompile(`(?:require\(|from\s+|import\s*\(?\s*)["'](\.{1,2}/[^"'\n]+)["']`)

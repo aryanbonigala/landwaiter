@@ -162,7 +162,7 @@ func serve(h string, args []string) error {
 	if err != nil {
 		return err
 	}
-	authority, err := ca.Load(filepath.Join(h, "ca"))
+	authority, err := ca.Repair(filepath.Join(h, "ca"))
 	if err != nil {
 		return err
 	}

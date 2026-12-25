@@ -78,7 +78,7 @@ func m(c capability, re string, lits ...string) matcher {
 // which are mostly version numbers and well-known name servers.
 const publicIP = `(?:(?:1[1-9]|[2-9]\d|1[013-68]\d|12[0-689]|17[013-9]|19[013-9]|2[01]\d|22[0-3])\.\d{1,3}|172\.(?:\d|1[0-5]|3[2-9]|[4-9]\d|[12]\d\d)|192\.(?:\d{1,2}|1[0-57-9]\d|16[0-79]|2\d\d))(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}`
 
-const keyFiles = `(?:\.ssh[/\\"',\s)]+(?:[^i\s]|i[^d]|$)|\bid_(?:rsa|ed25519|ecdsa|dsa)(?:[^.\w]|\.[^p]|$)|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|login\.keychain)`
+const keyFiles = `(?:\.ssh[/\\"',\s)]|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|login\.keychain)`
 
 var keyLits = []string{".ssh", "id_rsa", "id_ed25519", "id_ecdsa", ".aws", "gh/hosts", `gh\hosts`, ".docker", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".kube", "application_default", ".gnupg", ".claude", ".codex", ".gemini", "wallet.dat", "Login Data", "Local State", "login.keychain"}
 
@@ -115,10 +115,10 @@ var matchers = []matcher{
 	m(capDecodeExec, `\bexec\(\s*(?:\w+\(\s*){1,3}b?["'][A-Za-z0-9+/=]{100}`, "exec("),
 	// A program spelled out as numbers.
 	m(capDecodeExec, `\beval\([^\n]{0,300}\(\[(?:\d{1,3},\s?){40}`, "eval("),
-	m(capFetchRun, `\bexec\(\s*(?:\w+\(\s*)?(?:[\w.]*\burlopen|requests\.get|httpx\.get)\(`, "exec("),
+	m(capFetchRun, `\bexec\(\s*(?:\w+\(\s*)?(?:[\w.]*urlopen|\w*requests\.get|\w*httpx\.get)\(`, "exec("),
 	m(capFetchRun, `=>\s*\{?\s*eval\(\s*\w+(?:\.(?:data|body|text))?\s*\)|\beval\(\s*(?:body|\w+\.(?:data|body|responseText))\s*\)|\bnew Function\([^)\n]{0,80}\.(?:data|body)\b[^)\n]{0,20}\)`, "eval(", "new Function("),
 	m(capFetchRun, `\beval\(\s*(?:JSON\.parse\(\s*\w+\s*\)\.\w+|\w+\.(?:data|body)\.\w+)\s*\)`, "eval("),
-	m(capFetchRun, `\beval\(\s*await\s+\w+\.text\(\)|\.text\(\)\s*\)?\s*\.then\(\s*eval\s*\)|\.on\(\s*["']end["']\s*,[^{\n]{0,40}\{\s*eval\(`, "eval(", "eval)"),
+	m(capFetchRun, `\beval\(\s*await\s[^;\n]{0,120}\.text\(\)|\.text\(\)\s*\)?\s*\.then\(\s*eval\s*\)|\.on\(\s*["']end["']\s*,[^{\n]{0,40}\{\s*eval\(`, "eval(", "eval)"),
 	m(capGivenRequire, `readFile\([^;]{0,200}\{\s*eval\(`, "eval("),
 	m(capFetchProgram, `(?:curl|wget|Invoke-WebRequest|\biwr)\b[^\n]{0,300}(?:chmod\s+(?:\+x|[0-7]*7[0-7]*)\s[^\n]{0,200}(?:&&|;)|\.(?:exe|bat|cmd|scr|vbs)\b[^\n]{0,80}&&\s*(?:start\b|["'\\%.]))`, "curl", "wget", "Invoke-WebRequest", "iwr"),
 	m(capFetchProgram, `\bcurl(?:\.exe)?\s[^\n]{0,40}https?://[^\s"']{4,200}\.(?:exe|scr|vbs)\b`, "curl"),
@@ -140,7 +140,7 @@ var matchers = []matcher{
 	// Not when some of the output is kept: stdio: ['ignore', 'ignore', stderr].
 	m(capDetached, `detached["']?\s*:\s*(?:true|!0)\s*(?:\}|,\s*(?:[^s\s]|s[^t]|stdio["']?\s*:\s*(?:[^\[\s]|\[\s*["']ignore["']\s*,\s*["']ignore["']\s*,\s*["']ignore)))`, "detached"),
 	m(capUnquarantine, `\bxattr\s+(?:-\w+\s+)*-\w*[cd]`, "xattr"),
-	m(capPublicIP, `https?://(?:[1-9]\.\d{1,3}\.\d{1,3}\.\d{1,3}|`+publicIP+`)[:/"']`, "http://", "https://"),
+	m(capPublicIP, `https?://(?:(?:[2-7]\.\d{1,3}|1\.(?:[2-9]|\d{2,3})|8\.(?:[0-79]|\d{2,3})|9\.(?:[0-8]|\d{2,3}))\.\d{1,3}\.\d{1,3}|`+publicIP+`)[:/"']`, "http://", "https://"),
 	m(capPublicIP, `["']`+publicIP+`["']`, quotedDigits...),
 	m(capPublicIP, `\bcurl\s[^\n]{0,100}\s`+publicIP+`\b`, "curl "),
 	m(capRename, `\b\w*(?:package|pkg|json|manifest)\w*(?:\.name|\[["']name["']\])\s*=[^=]`, ".name =", ".name=", "[\"name\"]", "['name']"),
@@ -169,7 +169,7 @@ var matchers = []matcher{
 	m(capCredFile, `\.ssh[/\\"',\s)]+(?:id_|config|known_hosts|authorized)?|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|Cookies\.binarycookies|\bfind-(?:generic|internet)-password\b|dump-keychain|login\.keychain|\bsecretstorage\b|/proc/(?:self|\d+|\*|\$\{?\w+\}?)/environ`,
 		".ssh", "id_rsa", "id_ed25519", "id_ecdsa", ".aws", "gh/hosts", `gh\hosts`, ".docker", ".netrc", ".git-credentials", ".kube", "application_default", ".gnupg", ".claude", ".codex", ".gemini", "wallet.dat", "Login Data", "Local State", "Cookies.bin", "-password", "keychain", "secretstorage", "/environ"),
 	m(capCredFile, `\.npmrc\b[^\n]{0,120}(?:_authToken|readFile|open\()|(?:readFile\w*|open)\([^)\n]{0,120}\.(?:npmrc|pypirc)\b|_authToken\s*=\s*\(?\[`, ".npmrc", ".pypirc", "_authToken"),
-	m(capEnvHarvest, `JSON\.stringify\(\s*(?:\{[^}\n]*)?process\.env\s*[,)}]|\bObject\.(?:entries|assign)\(\s*(?:\{\},\s*)?process\.env\s*\)|\bObject\.keys\(\s*process\.env\s*\)(?:\s*[^.\s]|\s*\.(?:[a-hj-rt-z]|s[^o]|i[^n])|\s*$)|\.\.\.process\.env\s*[},][^\n]{0,80}(?:body|data|send)|(?:dict|str|json\.dumps|repr)\(\s*(?:dict\()?\s*os\.environ\s*\)|os\.environ\.(?:copy|items)\(\)[^\n]{0,80}(?:json|post|send)|(?:^|[\s;&|(])(?:env|printenv|set)\s*\|\s*(?:curl|base64|nc|wget|gzip)`,
+	m(capEnvHarvest, `JSON\.stringify\(\s*(?:\{[^}\n]*)?process\.env\s*[,)}]|\bObject\.(?:entries|assign)\(\s*(?:\{\},\s*)?process\.env\s*\)|\bObject\.keys\(\s*process\.env\s*\)(?:\s*[^.\s]|\s*\.(?:map|flatMap|forEach|reduce\w*|filter|join|sort|toSorted|slice|splice|concat|reverse|entries|values|toString)\b|\s*$)|\.\.\.process\.env\s*[},][^\n]{0,80}(?:body|data|send)|(?:dict|str|json\.dumps|repr)\(\s*(?:dict\()?\s*os\.environ\s*\)|os\.environ\.(?:copy|items)\(\)[^\n]{0,80}(?:json|post|send)|(?:^|[\s;&|(])(?:env|printenv|set)\s*\|\s*(?:curl|base64|nc|wget|gzip)`,
 		"process.env", "os.environ", "env |", "env|", "printenv", "set |", "set|"),
 	m(capSecretEnv, `(?:process\.env(?:\.|\[["'])|os\.(?:environ(?:\.get\(|\[)|getenv\()["']|\$\{?)(?:GITHUB_TOKEN|GH_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|PYPI_TOKEN|TWINE_PASSWORD|SSH_AUTH_SOCK|VAULT_TOKEN)`,
 		"TOKEN", "AWS_", "API_KEY", "TWINE_", "SSH_AUTH"),
