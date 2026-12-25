@@ -2,8 +2,10 @@ package analyze
 
 import (
 	"encoding/json"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/aryanbonigala/landwaiter/internal/artifact"
@@ -48,11 +50,22 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 		return
 	}
 	var man struct {
-		Scripts map[string]any `json:"scripts"`
+		Scripts      map[string]any `json:"scripts"`
+		Dependencies map[string]any `json:"dependencies"`
+		Optional     map[string]any `json:"optionalDependencies"`
 	}
 	if json.Unmarshal(e.Data, &man) != nil {
 		a.c.Gaps = append(a.c.Gaps, artifact.Problem{Code: "unparsed-manifest", Path: p, Detail: "package.json is not valid JSON"})
 		return
+	}
+	for _, deps := range []map[string]any{man.Dependencies, man.Optional} {
+		for _, name := range slices.Sorted(maps.Keys(deps)) {
+			// npm gets these from any server, past the registry and its checks.
+			if u, _ := deps[name].(string); reForeign.MatchString(u) && !reKnownForge.MatchString(u) {
+				a.add(Finding{Rule: "npm.foreign-dependency", Title: "package makes npm install another one from a web address instead of the registry", Category: "remote-code-execution",
+					Severity: High, Confidence: Structural, Basis: "observed", Path: p, Excerpt: name + ": " + u, Fix: fixReview})
+			}
+		}
 	}
 	hooks := []string{"preinstall", "install", "postinstall"}
 	if a.ref.Kind == artifact.Git {
@@ -83,6 +96,11 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 	}
 }
 
+var (
+	reForeign    = regexp.MustCompile(`(?i)^https?://`)
+	reKnownForge = regexp.MustCompile(`(?i)^https?://(?:[\w.-]+\.)?(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|npmjs\.org|yarnpkg\.com|npmmirror\.com|jsr\.io)/`)
+)
+
 var reLocalImport = regexp.MustCompile(`(?:require\(|from\s+|import\s*\(?\s*)["'](\.{1,2}/[^"'\n]+)["']`)
 
 // follow marks files that an install command names, and what they import.
@@ -110,7 +128,9 @@ func (a *analysis) mark(p, why string, depth int) {
 
 var rePyImport = regexp.MustCompile(`(?m)^\s*(?:from\s+\.?([\w.]+)\s+import|import\s+([\w.]+))`)
 
-// pyImports marks modules next to setup.py that it imports.
+var rePyModule = regexp.MustCompile(`["'\s]-m["'\s,]+([A-Za-z_][\w.]*)`)
+
+// pyImports marks modules next to setup.py that it imports or starts.
 func (a *analysis) pyImports(dir string, e *artifact.Entry) {
 	for _, m := range rePyImport.FindAllSubmatch(e.Data, 100) {
 		mod := strings.ReplaceAll(string(m[1])+string(m[2]), ".", "/")
@@ -120,11 +140,19 @@ func (a *analysis) pyImports(dir string, e *artifact.Entry) {
 			}
 		}
 	}
+	for _, m := range rePyModule.FindAllSubmatch(e.Data, 20) {
+		mod := strings.ReplaceAll(string(m[1]), ".", "/")
+		for _, p := range []string{dir + mod + ".py", dir + "src/" + mod + ".py", dir + mod + "/__main__.py"} {
+			if f := a.files[p]; f != nil && f.Data != nil && a.install[p] == "" {
+				a.install[p] = "started by setup.py"
+			}
+		}
+	}
 }
 
 var (
 	reLiteralImport = regexp.MustCompile(`__import__\(\s*["']([A-Za-z_][\w.]*)["']\s*\)`)
-	reLiteralExec   = regexp.MustCompile(`\bexec\(\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*\)`)
+	reLiteralExec   = regexp.MustCompile(`\bexec\(\s*u?('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*\)`)
 	unescape        = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\t`, "\t", `\'`, `'`, `\"`, `"`)
 	plainEscapes    = strings.NewReplacer(`\\`, "", `\n`, "", `\t`, "", `\'`, "", `\"`, "")
 	rePthImport     = regexp.MustCompile(`\bimport\s+([\w.]+(?:\s*,\s*[\w.]+)*)`)

@@ -4,7 +4,9 @@
 # Usage: hard_benign.sh LANDWAITER_BINARY
 lw=$1
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# Its own state and port, so that it never touches the user's.
+export LANDWAITER_HOME="$tmp/home" LANDWAITER_ADDR="${LANDWAITER_ADDR:-127.0.0.1:47699}"
+trap '"$lw" stop; rm -rf "$tmp"' EXIT
 npm="esbuild sharp electron puppeteer playwright cypress husky core-js bcrypt sqlite3 better-sqlite3 canvas node-sass prisma @prisma/engines nx @swc/core protobufjs ngrok node-pty keytar @sentry/cli bun deno msw dtrace-provider fsevents cpu-features ssh2 usb robotjs"
 git="anthropics/skills anthropics/claude-code openai/codex obra/superpowers modelcontextprotocol/servers github/spec-kit vercel/next.js langchain-ai/langchain pallets/flask expressjs/express junegunn/fzf nvm-sh/nvm ohmyzsh/ohmyzsh blender/blender-addons swisskyrepo/PayloadsAllTheThings"
 urls="https://sh.rustup.rs https://astral.sh/uv/install.sh https://bun.sh/install https://deno.land/install.sh https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh https://get.docker.com https://claude.ai/install.sh https://ollama.com/install.sh https://install.python-poetry.org"

@@ -72,7 +72,7 @@ What happens next:
 
 The install waits. In the benchmark half of the trials took 19 seconds or less, a quarter took more than 30, and the longest took 156. A busy machine is slower. The result is kept, so the next install does not wait. Two run at a time, so several at once take longer. In this mode landwaiter raises the time limits of pip, uv, npm, pnpm, Yarn and Poetry to five minutes, unless you have set your own. If one gives up anyway, the trial goes on, and trying again picks up its result.
 
-This is the setting that can stop malware the static rules miss. On 400 real samples it raised the share that was stopped from 58.5% to 64.0% for npm and from 78.5% to 82.5% for PyPI. The rest was still delivered.
+This is the setting that can stop malware the static rules miss. On 400 real samples it raised the share that was stopped from 58.5% to 64.0% for npm and from 78.5% to 82.5% for PyPI. The rest was still delivered. That was with an earlier version of the static rules, which now stop more by themselves.
 
 False alarms, from small samples: I ran 44 popular packages that execute code during installation with `observe`. None was flagged and 7 gave no conclusion. I also downloaded ten well-known install scripts in strict mode. nvm's was stopped because it edits the shell profile, so for scripts that is now reported but does not stop them. None of the other nine ran to the end, so strict mode says little about installers.
 

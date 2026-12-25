@@ -6,12 +6,13 @@
 package analyze
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 )
 
 // Version identifies the rule set. Changing it invalidates cached verdicts.
-const Version = "2026.12.24-1"
+const Version = "2026.12.25-1"
 
 // Severity orders the impact of a finding.
 type Severity int
@@ -90,7 +91,7 @@ func Clean(s string, max int) string {
 		}
 		if r == unicode.ReplacementChar || !unicode.IsPrint(r) {
 			b.WriteString("\\u{")
-			b.WriteString(strings.ToUpper(hex(r)))
+			b.WriteString(strings.ToUpper(strconv.FormatInt(int64(r), 16)))
 			b.WriteString("}")
 		} else {
 			b.WriteRune(r)
@@ -98,16 +99,4 @@ func Clean(s string, max int) string {
 		n++
 	}
 	return b.String()
-}
-
-func hex(r rune) string {
-	const d = "0123456789abcdef"
-	if r == 0 {
-		return "0"
-	}
-	var out []byte
-	for ; r > 0; r >>= 4 {
-		out = append([]byte{d[r&15]}, out...)
-	}
-	return string(out)
 }
