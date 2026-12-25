@@ -64,6 +64,8 @@ Requests to inspected hosts, including any credentials in their headers, pass th
 
 npm package metadata is changed on the way. npm runs install scripts that the registry lists there, even if the package itself has none, so the gateway removes them. npm then uses the scripts in the package, which has been inspected.
 
+Package registries from your own settings are inspected too. Before a command that downloads something, landwaiter looks for them in the settings of npm, Yarn, Bun, pip, uv and Poetry, in `requirements*.txt`, in environment variables and in the command itself. It keeps the host names in `~/.landwaiter/registries.json`, which can only add hosts to inspect. The names of packages from these registries are not sent to OSV or to public registries, so they get no check against known malware. Enforced mode ignores the list.
+
 Hosts that are not known for downloads are tunnelled without decryption, except when the client is `curl`, `wget` or `git`. Go programs on macOS are always tunnelled, because they ignore the certificate setting.
 
 ## Trusted computing base

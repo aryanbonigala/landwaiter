@@ -29,7 +29,7 @@ func (a *analysis) surfaces() {
 		case name == "build.rs" && a.ref.Kind == artifact.Crate:
 			a.install[p] = "build.rs runs when the crate is compiled"
 		case strings.HasSuffix(name, ".pth") && a.ref.Kind == artifact.PyPI:
-			a.pth(p, e)
+			a.pth(p, dir, e)
 		case a.ref.Kind == artifact.File && len(a.c.Entries) == 1:
 			// A directly downloaded script is normally run next.
 			a.install[p] = "downloaded script"
@@ -122,20 +122,54 @@ func (a *analysis) pyImports(dir string, e *artifact.Entry) {
 	}
 }
 
+var (
+	reLiteralImport = regexp.MustCompile(`__import__\(\s*["']([A-Za-z_][\w.]*)["']\s*\)`)
+	reLiteralExec   = regexp.MustCompile(`\bexec\(\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*\)`)
+	unescape        = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\t`, "\t", `\'`, `'`, `\"`, `"`)
+	plainEscapes    = strings.NewReplacer(`\\`, "", `\n`, "", `\t`, "", `\'`, "", `\"`, "")
+	rePthImport     = regexp.MustCompile(`\bimport\s+([\w.]+(?:\s*,\s*[\w.]+)*)`)
+)
+
 // pth: site-packages .pth lines starting with "import" run on every Python start.
-func (a *analysis) pth(p string, e *artifact.Entry) {
+func (a *analysis) pth(p, dir string, e *artifact.Entry) {
 	for i, l := range strings.Split(string(e.Data), "\n") {
 		if !strings.HasPrefix(l, "import ") && !strings.HasPrefix(l, "import\t") {
 			continue
 		}
 		a.install[p] = "runs on every Python start"
 		sev := Medium
-		if caps, _ := scan([]byte(l)); caps.any(capDynamicCode | capExec | capNetwork | capDecode) {
+		// Code in a plain string is read like any other, which is how coverage
+		// gets several lines into one. An import by a plain name is ordinary, and
+		// setuptools does it.
+		code := reLiteralExec.ReplaceAllStringFunc(l, func(m string) string {
+			s := reLiteralExec.FindStringSubmatch(m)[1]
+			if strings.Contains(plainEscapes.Replace(s), `\`) {
+				return m // other escapes can hide a name
+			}
+			return "\n" + unescape.Replace(s[1:len(s)-1]) + "\n"
+		})
+		plain := reLiteralImport.ReplaceAllString(code, "$1")
+		if caps, _ := scan([]byte(plain)); caps.any(capDynamicCode | capExec | capNetwork | capDecode) {
 			sev = Critical
 		}
 		a.add(Finding{Rule: "python.pth", Title: "package adds code that runs every time Python starts", Category: "persistence",
 			Severity: sev, Confidence: Structural, Basis: "observed", Path: p, Line: i + 1, Excerpt: l, Fix: fixReview})
-		return
+		// What it imports runs then too.
+		var mods []string
+		for _, m := range reLiteralImport.FindAllStringSubmatch(code, 20) {
+			mods = append(mods, m[1])
+		}
+		for _, m := range rePthImport.FindAllStringSubmatch(code, 20) {
+			mods = append(mods, strings.Split(m[1], ",")...)
+		}
+		for _, m := range mods {
+			mod := dir + strings.ReplaceAll(strings.TrimSpace(m), ".", "/")
+			for _, f := range []string{mod + ".py", mod + "/__init__.py"} {
+				if e := a.files[f]; e != nil && e.Data != nil && a.install[f] == "" {
+					a.install[f] = "imported on every Python start"
+				}
+			}
+		}
 	}
 }
 

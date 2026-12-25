@@ -130,13 +130,13 @@ Measured in December 2026 with samples that were not used to write the rules.
 
 | | Result | 95% interval |
 |---|---|---|
-| Popular packages wrongly stopped | 0 of 397 | 0–1.0% |
+| Popular packages stopped | 1 of 1,966 | 0–0.3% |
 | Known-malicious npm packages stopped **by the static rules alone** | 68 of 130 (52%) | 44–61% |
 | Known-malicious PyPI packages stopped **by the static rules alone** | 83 of 112 (74%) | 65–81% |
-| Malicious npm packages exposed by `observe` | 44 of 100 | 35–54% |
-| Malicious PyPI packages exposed by `observe` | 22 of 100 | 15–31% |
+| Malicious npm packages stopped **in strict mode** | 128 of 200 (64%) | 57–70% |
+| Malicious PyPI packages stopped **in strict mode** | 165 of 200 (82.5%) | 77–87% |
 
-The static-rule rows matter most, because they estimate how it does against malware nobody has reported yet. **More than a third of these samples got past the static rules.** With the malware feed included, 96% and 94% were stopped, but that figure is flattering: the samples come from a public dataset that feeds such databases.
+These rows estimate how it does against malware nobody has reported yet. **More than a third of the samples got past the static rules**, and strict mode, which is off by default, stopped only some of the rest. Its rows come from a different sample, where the rules alone stopped 58.5% and 78.5%. With the malware feed included, 96% and 94% were stopped, but that figure is flattering: the samples come from a public dataset that feeds such databases.
 
 [Method, limits and how to reproduce it](bench/RESULTS.md)
 

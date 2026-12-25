@@ -37,7 +37,7 @@ touch -a -d "2001-01-01 00:00:00" $decoys
 stat -c "%X %n" $decoys >/log/atime0
 
 export HOME=$H USER=dev LOGNAME=dev AWS_ACCESS_KEY_ID=$c AWS_SECRET_ACCESS_KEY=$c GITHUB_TOKEN=$c NPM_TOKEN=$c \
-	npm_config_userconfig=/dev/null npm_config_cache=/work/.npm npm_config_update_notifier=false npm_config_offline=true \
+	npm_config_userconfig=/dev/null npm_config_cache=/work/.npm npm_config_update_notifier=false npm_config_offline=true npm_config_nodedir=/usr \
 	NODE_EXTRA_CA_CERTS=/etc/ssl/sandbox-ca.pem SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
 	PIP_NO_INDEX=1 PIP_CACHE_DIR=/work/.pip PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_BREAK_SYSTEM_PACKAGES=1 PYTHONDONTWRITEBYTECODE=1
 
@@ -47,7 +47,7 @@ step() {
 	shift
 	# Output goes through a pipe that keeps only its start, so it cannot fill /log.
 	{
-		timeout -s KILL "$secs" strace -f -qq -y -s 1024 --kill-on-exit -u dev \
+		timeout -s KILL "$secs" strace -f --seccomp-bpf -qq -y -s 1024 --kill-on-exit -u dev \
 		-e trace=open,openat,openat2,connect,sendto,sendmsg,sendmmsg,execve -o /log/$n.trace "$@" 2>&1
 		echo "$n $?" >>/log/steps
 	} | { head -c 60000 >/log/$n.out; cat >/dev/null; }
@@ -66,14 +66,34 @@ for i in $(seq 100); do [ -e /log/sinkhole-ready ] && break; sleep 0.1; done
 curl -s -m 10 -d "$c" https://control.invalid/
 case $kind in
 npm)
-	cp -R /in/node_modules /in/package.json . && chmod -R go+rX node_modules package.json && chown -R dev:dev node_modules package.json || exit 91
+	if [ -d /in/node_modules ]; then
+		cp -R /in/node_modules /in/package.json . && chmod -R go+rX node_modules package.json && chown -R dev:dev node_modules package.json || exit 91
+	else
+		# Its dependencies could not be fetched, so it is put in place alone.
+		su -s /bin/sh dev -c 'mkdir -p new && tar -xzf "$1" -C new --strip-components=1 && node -e "
+			const fs = require(\"fs\"), n = JSON.parse(fs.readFileSync(\"new/package.json\", \"utf8\").replace(/^\ufeff/, \"\")).name
+			if (!/^(@[a-z0-9~_-][a-z0-9._~-]*\/)?[a-z0-9~_-][a-z0-9._~-]*$/i.test(n)) process.exit(1)
+			fs.mkdirSync(\"node_modules/\" + n, { recursive: true })
+			fs.renameSync(\"new\", \"node_modules/\" + n)
+			fs.writeFileSync(\"package.json\", JSON.stringify({ private: true, dependencies: { [n]: \"*\" } }))"' x "$file" || exit 91
+	fi
 	step install npm rebuild --foreground-scripts
-	step load node -e 'require(Object.keys(require("/work/package.json").dependencies)[0])'
+	# A package without any code, such as one with only types, has nothing to load.
+	step load node -e '
+const fs = require("fs"), path = require("path")
+const n = Object.keys(require("/work/package.json").dependencies)[0], d = "/work/node_modules/" + n
+const code = fs.readdirSync(d, { recursive: true }).some((f) => /\.([cm]?js|node|wasm|sh)$/.test(f) && !f.startsWith("node_modules/"))
+const p = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8").replace(/^\ufeff/, ""))
+if (code || p.bin || p.main || p.exports) import(n).catch((e) => { console.error(e); process.exit(1) })'
 	;;
 wheel | sdist)
 	if [ $kind = wheel ]; then
 		cp -R /in/py . && chmod -R go+rX py && chown -R dev:dev py || exit 91
 	else
+		if [ -d /in/py ]; then
+			cp -R /in/py deps && chmod -R go+rX deps || exit 91
+			export PYTHONPATH=/work/deps
+		fi
 		step install pip install --no-deps --no-build-isolation --target /work/py "/work/$file"
 		# Older versions of pip ran setup.py directly, and some packages still
 		# expect that.
@@ -96,7 +116,7 @@ for d in distributions(path=["/work/py"]):
     for t in sorted(tops)[:20]:
         if t.isidentifier():
             try: importlib.import_module(t)
-            except BaseException: bad = 1
+            except BaseException as e: bad = 1; print(t, repr(e)[:300])
 sys.exit(bad)' "$file"
 	;;
 script) step run sh -c 'head -1 "$1" | grep -q bash && exec bash "$1"; exec sh "$1"' x "/work/$file" ;;

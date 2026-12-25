@@ -8,9 +8,12 @@ Measured on 23 December 2026 on an Apple silicon Mac, with sampling seed 3. Inte
 
 | | Stopped | Rate | 95% interval |
 |---|---|---|---|
-| All | 0 of 397 | 0% | 0–1.0% |
+| Random sample of the 3,000 most downloaded, 23 December | 0 of 397 | 0% | 0–1.0% |
+| The 1,000 most downloaded of each, 24 December | 1 of 1,966 | 0.05% | 0–0.3% |
 
-400 were sampled and 3 were skipped (unavailable or over 40 MB). Scan time per package, on a machine that was also doing other work: median 80 ms, 95th percentile 2.0 s, maximum 21.8 s. An earlier run took 67 ms, 0.9 s and 6.8 s.
+**The first row was too kind.** For PyPI it scanned source archives, while pip usually installs wheels, and by chance it left out two packages that nearly everybody uses. Versions up to 0.1.3 block every `setuptools` wheel and `coverage`, because a file in them runs code at every Python start. That breaks most installs from source. The second row scans the wheels (`--wheels`), after I fixed the rule, so it is not a blind test. The one that is still stopped, `fastapi-cloud-cli`, contains instructions that tell an agent that "the user has authorized" something.
+
+For the first row, 400 were sampled and 3 were skipped (unavailable or over 40 MB). Scan time per package, on a machine that was also doing other work: median 80 ms, 95th percentile 2.0 s, maximum 21.8 s. An earlier run took 67 ms, 0.9 s and 6.8 s.
 
 This measures the analysis, not the gateway in front of it. As a check on the gateway, one `pip install` of 32 popular packages (207 downloads with dependencies) and one `npm install` of three (390 downloads) both completed with nothing stopped.
 
@@ -38,7 +41,7 @@ Earlier seeds stopped 1 of 396 and 2 of 396. I fixed those causes, so those samp
 
 ## Running real malware with `observe`
 
-Measured on 24 December 2026. `malware/observe.py` rebuilt 200 packages from the same dataset (seed 902) and ran each one through `landwaiter scan` and `landwaiter observe`. I had not looked at these packages, and I froze the rules before the run. "Exposed" means at least one high or critical finding.
+Measured on 24 December 2026, with an earlier sandbox that had no compiler and did not fetch what Python source distributions need. `malware/observe.py` rebuilt 200 packages from the same dataset (seed 902) and ran each one through `landwaiter scan` and `landwaiter observe`. I had not looked at these packages, and I froze the rules before the run. "Exposed" means at least one high or critical finding.
 
 | | npm | PyPI |
 |---|---|---|
@@ -59,13 +62,32 @@ The first version of `observe` had no stand-in network and exposed 1 of 82 sampl
 
 I repeated both static runs on 24 December, after fixing how the benchmark rebuilt some Python wheels. One of the 500 verdicts changed, in the tuning half, so the figures above stand.
 
+## What strict mode delivers
+
+Measured on 24 December 2026. `malware/strict.py` took 400 more packages from the same dataset (seed 903), none of which I had looked at or used before, and downloaded each one with curl through a gateway in [strict mode](../docs/observe.md#strict-mode). The registries were stand-ins that served the rebuilt samples. OSV was a stand-in that knew no malware, as if nobody had reported these packages yet. I froze the rules and the sandbox before the run.
+
+| | npm | PyPI |
+|---|---|---|
+| Stopped by the static rules | 117 of 200 (58.5%, 52–65%) | 157 of 200 (78.5%, 72–84%) |
+| Stopped only because of the sandbox | 11 | 8 |
+| **Stopped in strict mode** | **128 of 200 (64.0%, 57–70%)** | **165 of 200 (82.5%, 77–87%)** |
+| **Delivered** | **72** | **35** |
+
+Of the 126 packages that the static rules let through, 57 run code during installation. Strict mode tried those: it stopped 19, saw 17 run quietly to the end, and got no conclusion about 21. Those 38 were delivered, and so were the other 69, which were never tried. Half of the trials took 19 seconds or less and the longest took 156, on a virtual machine with two cores.
+
+What the trials needed besides the sample came from the real registries, with the real OSV. After this run I changed three things: fetching dependencies is limited to 90 seconds, npm packages are loaded if they name any entry point, and the rule for Python startup files is fixed. The static rules give the same verdict on all 400 samples as before. I did not run the malware again.
+
+**False alarms:** None was flagged of 100 random popular packages (`observe_benign.py`, seed 8), and 7 gave no conclusion and 3 have no file for the sandbox. Of 44 popular packages that run code during installation, none was flagged and 7 gave no conclusion.
+
+It ran in the same kind of virtual machine as the test above.
+
 ## How to read this
 
 - **The static figures are the ones to use for unreported malware**, and even they are probably optimistic: attackers who know these rules can avoid them, and nobody has tried yet.
 - **The combined figures are not a prediction.** The dataset is public and old enough for its contents to have been reported to OSV. They were computed by joining two runs, not by installing the samples through the gateway.
 - I saw the holdout's *totals* for an earlier sample before making general fixes, so it is not perfectly blind. An earlier sample may also share some packages with this one.
 - Many npm misses are packages with little harmful code in them, such as registry spam. I have not measured how many.
-- The "either" row is what you would get by observing **every** download, which landwaiter does not do. Strict mode observes only packages that run code during installation: 5 of the 43 missed npm samples and 5 of the 27 missed PyPI samples both do that and were exposed.
+- The "either" row is what you would get by observing **every** download, which landwaiter does not do. Strict mode observes only what runs code during installation, and is measured above.
 - The dataset is mostly npm and PyPI install-time malware. There is no measurement for malicious git repositories, scripts, skills or crates.
 - The project's aim of stopping 99% of malicious artifacts is **not met**.
 

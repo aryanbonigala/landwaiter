@@ -2,11 +2,11 @@
 
 `landwaiter observe DIGEST|FILE` runs one artifact and reports what it did. Use it when landwaiter asks for a review and reading the code does not settle it.
 
-It needs Docker and the gateway image from [enforced mode](enforced.md). The first run builds a small image from Alpine packages.
+It needs Docker and the gateway image from [enforced mode](enforced.md). The first run builds an image of about 730 MB from Alpine packages, with a compiler, because many packages build native code.
 
 ## What happens
 
-1. **Dependencies** are fetched through the gateway, in enforced mode, with install scripts turned off. If one is refused, the run stops there. Source distributions and scripts skip this step, because reading a source distribution's requirements would already run its code.
+1. **Dependencies** are fetched through the gateway, in enforced mode, without running any code from them. For a Python source distribution they come from the lists it declares, because asking it properly would already run its code. If something cannot be fetched or is refused, the artifact is run without it. Artifacts from a private registry are always run alone, so that no public registry learns the names of your packages.
 2. **The artifact runs** in a second container that has no way out. It is installed and then loaded: `npm rebuild` and `require`, or `pip install` and `import`, or `setup.py install` if pip refuses the package. Scripts are just run.
 3. **It is watched** with `strace`, from a user the artifact cannot reach. Its home directory holds decoys: SSH and cloud keys, tokens for npm, GitHub, Docker and Claude, a wallet. Its environment holds decoy tokens.
 4. **The internet is a stand-in.** Every name resolves and every address answers on common ports, inside the container. HTTPS works because the image trusts its own certificate authority. Everything sent is recorded and searched for the decoys and the machine's name, also when it is compressed or encoded in base64 or hex.
@@ -70,18 +70,19 @@ What happens next:
 - If the sandbox itself does not work, for example because Docker is not running, the download is refused with `ANALYSIS_FAILED`.
 - If the run gives no conclusion and nothing suspicious was seen, it **is delivered**. This happens when the item fails to install, load or finish in time. Many honest items do, because they need a compiler, another system or the real internet. Malware can do so on purpose.
 
-The install waits, usually 5 to 25 seconds for each item, and in rare cases minutes. The result is kept, so the next install does not wait. Two run at a time, so several at once take longer.
+The install waits. In the benchmark half of the trials took 19 seconds or less, a quarter took more than 30, and the longest took 156. A busy machine is slower. The result is kept, so the next install does not wait. Two run at a time, so several at once take longer. In this mode landwaiter raises the time limits of pip, uv, npm, pnpm, Yarn and Poetry to five minutes, unless you have set your own. If one gives up anyway, the trial goes on, and trying again picks up its result.
 
-This is the setting that can stop malware the static rules miss. In the benchmark the rules missed 70 of 200 samples. 10 of those run code during installation and were exposed by `observe`. I worked that out from the earlier runs and did not send the samples through strict mode.
+This is the setting that can stop malware the static rules miss. On 400 real samples it raised the share that was stopped from 58.5% to 64.0% for npm and from 78.5% to 82.5% for PyPI. The rest was still delivered.
 
-False alarms, from small samples: I ran 44 popular packages that execute code during installation with `observe`. None was flagged, 17 gave no conclusion and one could not be run. I also downloaded ten well-known install scripts in strict mode. nvm's was stopped because it edits the shell profile, so for scripts that is now reported but does not stop them. None of the other nine ran to the end, so strict mode says little about installers.
+False alarms, from small samples: I ran 44 popular packages that execute code during installation with `observe`. None was flagged and 7 gave no conclusion. I also downloaded ten well-known install scripts in strict mode. nvm's was stopped because it edits the shell profile, so for scripts that is now reported but does not stop them. None of the other nine ran to the end, so strict mode says little about installers.
 
 It does nothing about packages that act only when they are used, and it runs more unknown code on your machine, in a container.
 
 ## What has been tested
 
-- `test/observe/run.py` runs 37 harmless fixtures, in CI on Linux and by hand on macOS. They read decoys directly, through links, after moving them and from detached processes; send them by HTTPS, DNS and raw sockets; plant hooks; delete files; attack the tracer; forge output; flood the log; and stall.
-- 200 real malware samples: 66 exposed.
-- 100 popular packages: none flagged, 21 without a conclusion.
+- `test/observe/run.py` runs 41 harmless fixtures, in CI on Linux and by hand on macOS. They read decoys directly, through links, after moving them and from detached processes; send them by HTTPS, DNS and raw sockets; plant hooks; delete files; attack the tracer; forge output; flood the log; and stall.
+- 200 real malware samples, with an earlier sandbox: 66 exposed.
+- 400 real malware samples in strict mode: 19 stopped of the 57 it tried.
+- 100 popular packages: none flagged, 7 without a conclusion, 3 not runnable.
 
 Details and limits: [bench/RESULTS.md](../bench/RESULTS.md#running-real-malware-with-observe).

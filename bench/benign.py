@@ -27,10 +27,18 @@ def npm(name):
     return m["version"], m["dist"]["tarball"], ".tgz"
 
 
+WHEELS = False
+
+
 def pypi(name):
     m = json.loads(get(f"https://pypi.org/pypi/{name}/json"))
-    files = [f for f in m["urls"] if f["packagetype"] == "sdist"] or m["urls"]
-    f = files[0]
+    if WHEELS:
+        # What pip prefers on most machines: a wheel for any system, then one for
+        # Linux, then the source.
+        order = ("-any.whl", "manylinux", ".whl", "")
+        f = next(f for o in order for f in m["urls"] if o in f["filename"])
+    else:
+        f = ([f for f in m["urls"] if f["packagetype"] == "sdist"] or m["urls"])[0]
     if f["size"] > MAX:
         raise ValueError("too large")
     return m["info"]["version"], f["url"], os.path.basename(f["url"])
@@ -66,8 +74,11 @@ def main():
     a.add_argument("--n", type=int, default=200, help="packages per ecosystem")
     a.add_argument("--top", type=int, default=3000, help="sample from this many most-downloaded packages")
     a.add_argument("--seed", type=int, default=1)
+    a.add_argument("--wheels", action="store_true", help="scan the wheels that pip installs instead of source distributions")
     a.add_argument("--out", required=True)
     a = a.parse_args()
+    global WHEELS
+    WHEELS = a.wheels
     js = get(NPM_TOP).decode()
     npm_names = json.loads(js[js.index("["): js.rindex("]") + 1].replace("'", '"').replace(",\n]", "\n]"))
     pypi_names = [r["project"] for r in json.loads(get(PYPI_TOP))["rows"]]

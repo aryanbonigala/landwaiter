@@ -160,6 +160,10 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 		return
 	}
 	ref := identify(name, r.URL.EscapedPath())
+	if found := matchHost(name, g.found()); found || matchHost(name, g.Policy.InspectHosts) {
+		ref = asPython(ref, r.URL.EscapedPath(), r.UserAgent())
+		ref.Private = found && !g.named(name)
+	}
 	ref.Source = sourceURL(scheme, host, r.URL)
 	unnamed := ref.Kind == artifact.File && matchHost(name, registryHosts)
 	rec, spool, err := g.investigate(r.Context(), ref, unnamed, body, resp.ContentLength, resp.Header.Get("Last-Modified"))
@@ -320,6 +324,9 @@ func (g *Gateway) decide(ctx context.Context, ev *policy.Evidence, file string, 
 		} else {
 			ev.Skipped = append([]string{"malware intelligence (unavailable)"}, ev.Skipped...)
 		}
+	}
+	if ev.Ref.Private {
+		ev.Skipped = append([]string{"malware intelligence, so as not to send names from your private registry to OSV"}, ev.Skipped...)
 	}
 	human, err := g.Ledger.Approval(ev.Ref.Digest)
 	if err != nil {

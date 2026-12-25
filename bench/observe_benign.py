@@ -2,6 +2,7 @@
 """False alarms of `landwaiter observe` on popular packages. Needs Docker and
 the landwaiter-gateway image. These packages do run, inside the sandbox.
 Usage: observe_benign.py LANDWAITER_BINARY COUNT_PER_ECOSYSTEM SEED > out.jsonl
+WORKERS sets how many run at once (3).
 """
 import concurrent.futures as cf, json, os, pathlib, random, re, subprocess, sys, tempfile
 
@@ -42,6 +43,6 @@ rng = random.Random(seed)
 top = {"npm": re.findall(r"'([^']+)'", get(NPM_TOP).decode())[:4000], "pypi": [r["project"] for r in json.loads(get(PYPI_TOP))["rows"]][:4000]}
 jobs = [(e, x) for e in top for x in rng.sample(top[e], n)]
 rng.shuffle(jobs)
-with cf.ThreadPoolExecutor(3) as ex:
+with cf.ThreadPoolExecutor(int(os.environ.get("WORKERS", 3))) as ex:
     for row in ex.map(one, jobs):
         print(json.dumps(row), flush=True)

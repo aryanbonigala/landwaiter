@@ -35,6 +35,9 @@ var sandbox []byte
 //go:embed sinkhole.py
 var sinkhole []byte
 
+//go:embed deps.py
+var deps []byte
+
 //go:embed Dockerfile
 var dockerfile []byte
 
@@ -73,8 +76,11 @@ type Options struct {
 	Digest  string // expected digest, if known
 	Kind    Kind
 	Step    time.Duration // limit for each step
-	Log     io.Writer     // progress, such as npm's messages
-	EnvFor  func(proxy, caDir, cacheDir string) []string
+	// Alone runs it without its dependencies, because asking the public
+	// registries for them would reveal the names of private packages.
+	Alone  bool
+	Log    io.Writer // progress, such as npm's messages
+	EnvFor func(proxy, caDir, cacheDir string) []string
 }
 
 // ErrNeeds means that the artifact was not run because its dependencies could
@@ -152,15 +158,30 @@ func prepare(ctx context.Context, o Options, dir, name, image string) error {
 	var cmd []string
 	switch o.Kind {
 	case NPM:
+		if o.Alone {
+			return nil
+		}
 		m, _ := json.Marshal(map[string]any{"name": "observe", "private": true})
 		if err := os.WriteFile(filepath.Join(dir, "package.json"), m, 0o600); err != nil {
 			return err
 		}
-		cmd = []string{"npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--install-links", "./" + name}
+		// Without its dependencies it may still do what it does on installation.
+		// Somebody may be waiting, and some packages need gigabytes.
+		cmd = []string{"sh", "-c", `timeout 90 npm install --ignore-scripts --no-audit --no-fund --install-links "$1" || rm -rf node_modules`, "x", "./" + name}
 	case Wheel:
-		cmd = []string{"pip", "install", "--quiet", "--only-binary=:all:", "--target=/workspace/py", "./" + name}
-	case Sdist, Script:
-		return nil // reading an sdist's requirements would already run its code
+		if o.Alone {
+			cmd = []string{"pip", "install", "--quiet", "--no-index", "--no-deps", "--ignore-requires-python", "--target=/workspace/py", "./" + name}
+			break
+		}
+		cmd = []string{"sh", "-c", `set -- --quiet --only-binary=:all: --target=/workspace/py "$1"
+			timeout 90 pip install "$@" || { rm -rf py; pip install --no-deps --ignore-requires-python "$@"; }`, "x", "./" + name}
+	case Sdist:
+		if o.Alone {
+			return nil
+		}
+		cmd = []string{"python3", "-I", "/deps.py", name}
+	case Script:
+		return nil
 	default:
 		return fmt.Errorf("unknown kind %q", o.Kind)
 	}
@@ -199,7 +220,7 @@ const judgeVersion = "2"
 // Version changes when the sandbox or the rules do, so that old results are not
 // reused.
 func Version() string {
-	sum := sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole))
+	sum := sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole, deps))
 	return image(sum) + "-" + judgeVersion
 }
 
@@ -213,7 +234,7 @@ func Prepare(ctx context.Context) error {
 
 // build makes the sandbox image once per version.
 func build(ctx context.Context) (string, error) {
-	image := "landwaiter-observe:" + image(sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole)))
+	image := "landwaiter-observe:" + image(sha256.Sum256(slices.Concat(dockerfile, sandbox, sinkhole, deps)))
 	if _, err := docker(ctx, nil, "image", "inspect", "-f", "ok", image); err == nil {
 		return image, nil
 	}
@@ -222,7 +243,7 @@ func build(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	for n, b := range map[string][]byte{"Dockerfile": dockerfile, "sandbox.sh": sandbox, "sinkhole.py": sinkhole} {
+	for n, b := range map[string][]byte{"Dockerfile": dockerfile, "sandbox.sh": sandbox, "sinkhole.py": sinkhole, "deps.py": deps} {
 		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
 			return "", err
 		}

@@ -20,7 +20,7 @@
 | Field | Meaning |
 |---|---|
 | `trusted_sources` | Passed through **without inspection**. Must end in `/`. Use it for your own repositories, not for vendors you like. |
-| `inspect_hosts` | More hosts to inspect. In enforced mode this also makes them reachable. A leading dot matches subdomains. |
+| `inspect_hosts` | More hosts to inspect. Registries from your npm, Yarn, Bun, pip, uv and Poetry settings are found without this. List one here if you also want its package names looked up in OSV, for example because it mirrors a public registry. In enforced mode this also makes them reachable. A leading dot matches subdomains. |
 | `egress_allow` | Enforced mode only: hosts reachable without inspection. |
 | `intel_required` | If `false`, downloads continue when osv.dev cannot be reached, and the report says the check was skipped. |
 | `fresh_hours` | Releases newer than this that run code during installation need review. `0` turns it off. |
