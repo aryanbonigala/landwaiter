@@ -132,6 +132,7 @@ Measured in December 2026 with samples that were not used to write the rules.
 |---|---|---|
 | Popular packages stopped by mistake | 7 of 2,043 (0.3%) | 0.2–0.7% |
 | Known-malicious npm packages stopped **by the static rules alone** | 233 of 300 (78%) | 73–82% |
+| Hijacked releases of real npm packages stopped **by the static rules alone** | 75 of 82 (91%) | 83–96% |
 | Known-malicious PyPI packages stopped **by the static rules alone** | 226 of 250 (90%) | 86–93% |
 
 These rows estimate how it does against malware nobody has reported yet. **About one in five npm samples and one in ten PyPI samples got past the rules.** A sixth of the npm samples belong to one family of spam that publishes itself again. Without it, the npm figure is 182 of 249 (73%).

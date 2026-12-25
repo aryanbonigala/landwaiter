@@ -4,7 +4,7 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 25 December 2026
 
-Rule set `2026.12.25-1`, which I wrote after reading 126 packages that the previous rules let through, and then 98 more. To test it I set aside 550 packages from the same public dataset, with names that were in neither of the samples I read. I opened none of them, froze the rules, and scanned them with the old and the new rules. No malware feed was used.
+Rule set `2026.12.25-1`, extended as described under "Hijacked releases". I wrote it after reading 126 packages that the previous rules let through, and then 98 more. To test it I set aside 550 packages from the same public dataset, with names that were in neither of the samples I read. I opened none of them, froze the rules, and scanned them with the old and the new rules. No malware feed was used.
 
 | Malware, static rules alone | Previous rules (v0.1.4) | Current rules | 95% interval |
 |---|---|---|---|
@@ -19,7 +19,20 @@ Rule set `2026.12.25-1`, which I wrote after reading 126 packages that the previ
 - On the packages I read while writing the rules they stop 249 of 300 and 233 of 250. That is not an estimate of anything.
 - In the sample I read, most of what still passes contains no working attack: empty placeholders, files whose payload is missing, or web pages for phishing. The rest hides in ways the rules do not recognise, or in compiled programs.
 
-**Ordinary packages stopped by mistake.** For this I drew random samples from the 8,000 most downloaded packages of each registry, after freezing the rules, partly as wheels and partly as Python source archives. They hold 2,281 different packages. I left out 238 that I had also used while writing the rules.
+**Hijacked releases.** Most of the samples above are packages that were malicious from the start. A new version of a real package, published by somebody who took over the account, is a different case, so I looked at it separately. I took at most six names for each day on which such releases appeared, so that one large attack does not decide the result, read what the rules had missed among 139 of them, and added rules for what I found (rule set `2026.12.25-2`). Then I scanned 82 npm releases with other names, which I had not opened.
+
+| Hijacked npm releases, static rules alone | Stopped | Rate | 95% interval |
+|---|---|---|---|
+| v0.1.4 | 51 of 82 | 62% | 51–72% |
+| Rule set `2026.12.25-1` | 69 of 82 | 84% | 75–90% |
+| Current rules | **75 of 82** | **91%** | 83–96% |
+
+- The 82 come from only 15 days, and several from the same attacks as releases I had read. All six that the last step gained belong to one attack, on `chalk` and its relatives. Expect less against a new kind of attack.
+- Six of the seven that still pass contain no harmful code themselves. They only add a dependency that does, and landwaiter inspects that one when it is downloaded. I have not tested that chain as a whole.
+- The extended rules stop 240 of the 300 npm samples in the first table and the same number for PyPI. That was the third look at those samples, so the table keeps the first.
+- Of 1,317 popular packages that I had not used before, 5 were stopped (0.4%, 0.2–0.9%), none by the rules added in this step. Before I corrected them, the new rules also stopped the React repository, Yarn 1 and Gemini CLI, which the 1,317 did not include. So I scanned 69 well-known command-line tools as well: one is still stopped, `wrangler`, and Cypress, which v0.1.4 blocked, now passes. The corrections did not change the result for any group of malware above. Of 30 other popular repositories, one was stopped, Ghost, by an older rule about instructions for agents.
+
+**Ordinary packages stopped by mistake.** This was measured before the last extension. For this I drew random samples from the 8,000 most downloaded packages of each registry, after freezing the rules, partly as wheels and partly as Python source archives. They hold 2,281 different packages. I left out 238 that I had also used while writing the rules.
 
 | | Stopped | Rate | 95% interval |
 |---|---|---|---|

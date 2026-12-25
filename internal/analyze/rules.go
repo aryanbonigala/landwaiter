@@ -121,6 +121,8 @@ var rules = []rule{
 		all: capCredFile, when: onInstall, sev: High, fix: fixReview},
 	{id: "obfuscation.offscreen-code", title: "code continues far past the right edge of the screen, where nobody sees it", category: "concealment",
 		all: capOffscreenCode, when: onImport, sev: High, fix: fixReview},
+	{id: "obfuscation.import", title: "code was scrambled so that people cannot read it", category: "obfuscation",
+		all: capScrambled, when: onImport | onInstall, sev: High, fix: fixReview},
 	{id: "token.install", title: "code that runs during installation reads an access token and uses the network", category: "credential-access",
 		all: capSecretEnv | capNetwork, when: onInstall, sev: High, correlated: true, fix: fixReview},
 }
