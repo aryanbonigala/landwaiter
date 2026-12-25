@@ -83,6 +83,10 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 		a.add(Finding{Rule: "npm.lifecycle", Title: "package runs its own script during installation", Category: "install-script",
 			Severity: sev, Confidence: Structural, Basis: "observed", Path: p, Excerpt: h + ": " + cmd,
 			Fix: "Install with --ignore-scripts if the script is not needed."})
+		if reGlobalInstall.MatchString(cmd) {
+			a.add(Finding{Rule: "npm.global-install", Title: "installation also installs another program for the whole computer", Category: "remote-code-execution",
+				Severity: High, Confidence: Structural, Basis: "observed", Path: p, Excerpt: h + ": " + cmd, Fix: fixReview})
+		}
 		// The command itself is install-time code.
 		a.files[p+"#"+h] = &artifact.Entry{Path: p + "#" + h, Data: []byte(cmd)}
 		a.install[p+"#"+h] = h
@@ -97,8 +101,10 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 }
 
 var (
-	reForeign    = regexp.MustCompile(`(?i)^https?://`)
-	reKnownForge = regexp.MustCompile(`(?i)^https?://(?:[\w.-]+\.)?(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|npmjs\.org|yarnpkg\.com|npmmirror\.com|jsr\.io)/`)
+	// Only as a command. The script of yarn mentions "npm install -g" in a comment.
+	reGlobalInstall = regexp.MustCompile(`(?:^|&&|\|\||;)\s*(?:sudo\s+)?npm\s+(?:i|install|add)\s(?:[^;&|]*\s)?(?:-g|--global)(?:\s|$)`)
+	reForeign       = regexp.MustCompile(`(?i)^https?://`)
+	reKnownForge    = regexp.MustCompile(`(?i)^https?://(?:[\w.-]+\.)?(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org|npmjs\.org|yarnpkg\.com|npmmirror\.com|jsr\.io)/`)
 )
 
 var reLocalImport = regexp.MustCompile(`(?:require\(|from\s+|import\s*\(?\s*)["'](\.{1,2}/[^"'\n]+)["']`)

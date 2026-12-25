@@ -57,7 +57,6 @@ const (
 	capDecrypt
 	capOffscreenCode
 	capScriptURL
-	capGlobalInstall
 	capScrambled
 )
 
@@ -108,12 +107,13 @@ var matchers = []matcher{
 	m(capFetchRun, `\beval\(\s*(?:JSON\.parse\(\s*\w+\s*\)\.\w+|\w+\.(?:data|body)\.\w+)\s*\)`, "eval("),
 	m(capGivenRequire, `readFile\([^;]{0,200}\{\s*eval\(`, "eval("),
 	m(capFetchProgram, `(?:curl|wget|Invoke-WebRequest|\biwr)\b[^\n]{0,300}(?:chmod\s+(?:\+x|[0-7]*7[0-7]*)\s[^\n]{0,200}(?:&&|;)|\.(?:exe|bat|cmd|scr|vbs)\b[^\n]{0,80}&&\s*(?:start\b|["'\\%.]))`, "curl", "wget", "Invoke-WebRequest", "iwr"),
-	m(capFetchProgram, `\bcurl(?:\.exe)?\s[^\n]{0,40}https?://[^\s"']{4,200}\.(?:exe|bat|cmd|scr|vbs)\b`, "curl"),
+	m(capFetchProgram, `\bcurl(?:\.exe)?\s[^\n]{0,40}https?://[^\s"']{4,200}\.(?:exe|scr|vbs)\b`, "curl"),
 	m(capReverseShell, `\breverse-shell\.sh/|\bmkfifo\s[^\n]*\|\s*(?:nc|ncat|telnet)\b|\b(?:ba|z|k|da)?sh\s+-i\b[^\n]{0,40}/dev/tcp/|\b(?:nc|ncat)\s+(?:-\w+\s+)*-\w*e\w*\s+/?\w|\bdup2\(\s*(?:s|so|sock\w*|client|conn\w*)\.fileno\(\)|\b(?:client|sock\w*|conn\w*)\.pipe\(\s*\w+\.stdin\s*\)`,
 		"reverse-shell.sh", "mkfifo", "/dev/tcp/", "nc -", "ncat -", "dup2(", ".stdin"),
 	m(capDropHost, `cdn\.discordapp\.com/attachments|\bpastebin\.\w+/(?:view/)?raw|\brentry\.co/\w+/raw|\bpaste\.[\w.-]+/(?:raw/|[\w/]+/raw\b)|\bhastebin\.com/raw`, "discordapp", "pastebin", "rentry", "paste.", "hastebin"),
 	m(capBotToken, `["']\d{8,10}:AA[\w-]{33}["']`, ":AA"),
-	m(capDetached, `detached["']?\s*:\s*(?:true|!0)`, "detached"),
+	// Not when some of the output is kept: stdio: ['ignore', 'ignore', stderr].
+	m(capDetached, `detached["']?\s*:\s*(?:true|!0)\s*(?:\}|,\s*(?:[^s\s]|s[^t]|stdio["']?\s*:\s*(?:[^\[\s]|\[\s*["']ignore["']\s*,\s*["']ignore["']\s*,\s*["']ignore)))`, "detached"),
 	m(capUnquarantine, `\bxattr\s+-(?:c|cr|rc|d|dr|rd)\b`, "xattr"),
 	m(capPublicIP, `["'](?:[1-9]\d?|1[013-9]\d|12[0-689]|2[01]\d|22[0-3])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}["']`, quotedDigits...),
 	m(capPublicIP, `\bcurl\s[^\n]{0,100}\s(?:[1-9]\d?|1[013-9]\d|12[0-689]|2[01]\d|22[0-3])(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b`, "curl "),
@@ -131,7 +131,6 @@ var matchers = []matcher{
 	m(capPlainProgram, `["'`+"`"+`]http://[^\s"'`+"`"+`<>]{4,200}\.(?:exe|scr|vbs|bat|cmd|msi|ps1|pyz)\b`, "http://"),
 	// Names padded with invisible characters.
 	m(capScrambled, `[^\\\w][A-Za-z_]\w*(?:\\+u200[b-dB-D]){6,40}[,=();<+\[]`, "u200"),
-	m(capGlobalInstall, `\bnpm\s+(?:i|install|add)\s+(?:[^\n;&|]*\s)?(?:-g|--global)\s+[@\w]|\bnpm\s+(?:i|install|add)\s+[@\w][^\n;&|]*\s(?:-g|--global)\b`, "npm "),
 	m(capDisguised, `\bchmod\s+(?:\+x|[0-7]*7[0-7]*)\s+\S+\.(?:txt|dat|png|jpe?g|gif|ico|md|json)\b`, "chmod "),
 	m(capDecrypt, `\bcreateDecipher(?:iv)?\(|\bAES\.new\(|\bFernet\(`, "createDecipher", "AES.new(", "Fernet("),
 	m(capProgramURL, `https?://[^\s"'`+"`"+`<>]{4,200}\.(?:exe|scr|vbs|bat|msi|ps1)\b`, ".exe", ".scr", ".vbs", ".bat", ".msi", ".ps1"),
@@ -144,7 +143,7 @@ var matchers = []matcher{
 	m(capCredFile, `\.ssh[/\\"',\s)]+(?:id_|config|known_hosts|authorized)?|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|Cookies\.binarycookies|\bfind-(?:generic|internet)-password\b|dump-keychain|login\.keychain|\bsecretstorage\b|/proc/(?:self|\d+|\*|\$\{?\w+\}?)/environ`,
 		".ssh", "id_rsa", "id_ed25519", "id_ecdsa", ".aws", "hosts", "config.json", ".netrc", ".git-credentials", ".kube", "application_default", ".gnupg", ".credentials", "auth", "oauth_creds", "wallet.dat", "Login Data", "Local State", "Cookies", "-password", "keychain", "secretstorage", "environ"),
 	m(capCredFile, `\.npmrc\b[^\n]{0,120}(?:_authToken|readFile|open\()|(?:readFile\w*|open)\([^)\n]{0,120}\.(?:npmrc|pypirc)\b|_authToken\s*=\s*\(?\[`, ".npmrc", ".pypirc", "_authToken"),
-	m(capEnvHarvest, `JSON\.stringify\(\s*(?:\{[^}\n]*)?process\.env\s*[,)}]|\bObject\.(?:entries|keys|assign)\(\s*(?:\{\},\s*)?process\.env\s*\)|\.\.\.process\.env\s*[},][^\n]{0,80}(?:body|data|send)|(?:dict|str|json\.dumps|repr)\(\s*(?:dict\()?\s*os\.environ\s*\)|os\.environ\.(?:copy|items)\(\)[^\n]{0,80}(?:json|post|send)|(?:^|[\s;&|(])(?:env|printenv|set)\s*\|\s*(?:curl|base64|nc|wget|gzip)`,
+	m(capEnvHarvest, `JSON\.stringify\(\s*(?:\{[^}\n]*)?process\.env\s*[,)}]|\bObject\.(?:entries|assign)\(\s*(?:\{\},\s*)?process\.env\s*\)|\bObject\.keys\(\s*process\.env\s*\)(?:\s*[^.\s]|\s*\.(?:map|forEach|reduce|filter|join|sort|slice)\b|\s*$)|\.\.\.process\.env\s*[},][^\n]{0,80}(?:body|data|send)|(?:dict|str|json\.dumps|repr)\(\s*(?:dict\()?\s*os\.environ\s*\)|os\.environ\.(?:copy|items)\(\)[^\n]{0,80}(?:json|post|send)|(?:^|[\s;&|(])(?:env|printenv|set)\s*\|\s*(?:curl|base64|nc|wget|gzip)`,
 		"process.env", "os.environ", "env |", "env|", "printenv", "set |", "set|"),
 	m(capSecretEnv, `(?:process\.env(?:\.|\[["'])|os\.(?:environ(?:\.get\(|\[)|getenv\()["']|\$\{?)(?:GITHUB_TOKEN|GH_TOKEN|NPM_TOKEN|NODE_AUTH_TOKEN|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|PYPI_TOKEN|TWINE_PASSWORD|SSH_AUTH_SOCK|VAULT_TOKEN)`,
 		"TOKEN", "AWS_", "API_KEY", "TWINE_", "SSH_AUTH"),

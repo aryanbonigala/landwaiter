@@ -61,7 +61,7 @@ func TestConcealedAndRemoteCode(t *testing.T) {
 		"scrambled names":                 {artifact.NPM, npm(`const _0x112fa8=_0x180f;` + strings.Repeat(`_0x112fa8(0x46c),`, 40)), "obfuscation.import"},
 		"names with invisible characters": {artifact.NPM, npm(`Function("var do` + strings.Repeat(`\u200C`, 12) + `=1")()`), "obfuscation.import"},
 		"program in variation selectors":  {artifact.NPM, npm("run(s(`" + strings.Repeat("\U000E0142", 40) + "`))"), "hidden.invisible-code"},
-		"installs something else":         {artifact.NPM, map[string]string{"package/package.json": `{"scripts":{"postinstall":"npm install -g other@latest"}}`}, "exec.global-install"},
+		"installs something else":         {artifact.NPM, map[string]string{"package/package.json": `{"scripts":{"postinstall":"npm install -g other@latest"}}`}, "npm.global-install"},
 		"operators and foreign letters":   {artifact.NPM, install(strings.Repeat("ボ+=[ノ]+", 60)), "obfuscation.install"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -95,5 +95,29 @@ func TestOrdinaryCodeNearConcealment(t *testing.T) {
 				t.Fatalf("stopped: %v", rulesOf(r))
 			}
 		})
+	}
+}
+
+func TestInstallScriptThatMentionsNpm(t *testing.T) {
+	r := run(t, artifact.NPM, map[string]string{
+		"package/package.json": `{"scripts":{"preinstall":"node ./p.js || true", "postinstall":"echo 'try npm install -g x'"}}`,
+		"package/p.js":         "// run `npm install -g yarn`.\nrequire('child_process').execFile('corepack')",
+	})
+	if worst(r) >= High {
+		t.Fatalf("stopped: %v", rulesOf(r))
+	}
+}
+
+// Harmless code from Cypress and Gemini CLI that rules once stopped.
+func TestToolsThatInstallThemselves(t *testing.T) {
+	r := run(t, artifact.NPM, map[string]string{
+		"package/package.json": `{"scripts":{"postinstall":"node i.js"}}`,
+		"package/i.js": "const cp = require('child_process');\nfetch('https://download.example.com/versions');\n" +
+			"if (Object.keys(process.env).some(isRunAsNode)) warn();\n" +
+			"cp.spawn('Xvfb', [display], { detached: true, stdio: ['ignore', 'ignore', stderr] });\n" +
+			`const cmd = "curl -fsSL https://tool.example.com/cli/install.cmd -o install.cmd && install.cmd"`,
+	})
+	if worst(r) >= High {
+		t.Fatalf("stopped: %v", rulesOf(r))
 	}
 }
