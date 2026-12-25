@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // What programs name when they start others, use the network or look around.
@@ -18,7 +19,7 @@ var reURL = regexp.MustCompile(`^https?://[\w.-]+\.\w+`)
 
 // Nobody writes these in pieces, 'chi' + 'ld_process', without a reason.
 var (
-	reJoined    = regexp.MustCompile(`(?:["'][\w.-]{1,12}["']\s*\+\s*){1,8}["'][\w.-]{1,12}["']`)
+	reJoined    = regexp.MustCompile(`(?:["'][\w.-]{1,12}["']\s*\+\s*){1,20}["'][\w.-]{1,12}["']`)
 	notInString = strings.NewReplacer(`"`, "", `'`, "", "+", "", " ", "", "\t", "", "\n", "", "\r", "")
 	splitNames  = map[string]bool{"child_process": true, "execSync": true, "spawn": true, "spawnSync": true, "eval": true,
 		"rundll32": true, "powershell": true, "powershell.exe": true, "cmd.exe": true, "subprocess": true, "os.system": true}
@@ -108,7 +109,7 @@ func literals(b []byte, layer int) (capability, map[capability]hit) {
 			continue
 		}
 		budget -= len(text)
-		if inner, _ := scanLayer(text, layer+1); inner.any(capExec | capDynamicCode | capDecodeExec | capHiddenCode | capPipeShell | capCredFile | capFetchRun) {
+		if inner, _ := scanLayer(text, layer+1); inner.any(capExec|capDynamicCode|capDecodeExec|capHiddenCode|capPipeShell|capCredFile|capFetchRun) || inner.has(capEnvHarvest|capNetwork) {
 			caps |= capHiddenCode
 			hits[capHiddenCode] = at
 		}
@@ -135,10 +136,12 @@ func decode(s []byte) []byte {
 	if err != nil || len(out) < 4 {
 		return nil
 	}
-	for _, c := range out[:min(len(out), 400)] {
-		if c >= 0x7f || c < ' ' && c != '\n' && c != '\r' && c != '\t' {
+	for i := 0; i < min(len(out), 400); {
+		r, n := utf8.DecodeRune(out[i:])
+		if r == utf8.RuneError && n <= 1 || r == 0x7f || r < ' ' && r != '\n' && r != '\r' && r != '\t' {
 			return nil
 		}
+		i += n
 	}
 	return out
 }

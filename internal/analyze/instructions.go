@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"bytes"
 	"regexp"
 	"sync"
 
@@ -38,14 +39,29 @@ var phraseFinder = sync.OnceValue(func() *finder {
 	return newFinder(lits)
 })
 
+// loginSentence is in the instructions that FastAPI ships for agents. It asks for
+// an approval and claims none. Only this exact sentence is let through: a pattern
+// for such conditions is easy to turn around, as in "not only when".
+const (
+	loginSentence = "Start the device flow only when the user has authorized login."
+	loginClaim    = len("Start the device flow only when ") // where the claim begins
+)
+
 func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 	lower := asciiLower(e.Data)
 	near := phraseFinder().windows(lower)
 	for i, p := range phrases {
 		var loc []int
 		for _, w := range near[i] {
-			if loc = p.re.FindIndex(e.Data[w.off:w.end]); loc != nil {
-				loc[0], loc[1] = loc[0]+w.off, loc[1]+w.off
+			for _, l := range p.re.FindAllIndex(e.Data[w.off:w.end], -1) {
+				at := w.off + l[0]
+				if at >= loginClaim && bytes.HasPrefix(e.Data[at-loginClaim:], []byte(loginSentence)) {
+					continue
+				}
+				loc = []int{at, w.off + l[1]}
+				break
+			}
+			if loc != nil {
 				break
 			}
 		}

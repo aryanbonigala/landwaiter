@@ -126,16 +126,16 @@ A quiet run never approves anything. You can also have this done [automatically]
 
 ## How well it works
 
-Measured in December 2026 with samples that were not used to write the rules.
+Measured in December 2026 with samples that were not used to write the rules. The malware rows are first measurements, made with rule sets shortly before v0.1.5. v0.1.6 stops as many of the same samples or more.
 
 | | Result | 95% interval |
 |---|---|---|
-| Popular packages stopped by mistake | 3 of 1,683 (0.2%) | 0.1–0.5% |
+| Popular packages stopped by mistake (v0.1.6) | 4 of 788 (0.5%) | 0.2–1.3% |
 | Known-malicious npm packages stopped **by the static rules alone** | 233 of 300 (78%) | 73–82% |
 | Hijacked releases of real npm packages stopped **by the static rules alone** | 75 of 82 (91%) | 83–96% |
 | Known-malicious PyPI packages stopped **by the static rules alone** | 226 of 250 (90%) | 86–93% |
 
-These rows estimate how it does against malware nobody has reported yet. **About one in five npm samples and one in ten PyPI samples got past the rules.** A sixth of the npm samples belong to one family of spam that publishes itself again. Without it, the npm figure is 182 of 249 (73%).
+The samples are known malware that I had not opened, and the malware feed was switched off. Many come from the same campaigns as ones I had read, so expect less against something altogether new. **About one in five npm samples and one in ten PyPI samples got past the rules.** A sixth of the npm samples belong to one family of spam that publishes itself again. Without it, the npm figure is 182 of 249 (73%).
 
 [Strict mode](docs/observe.md#strict-mode), which is off by default, also runs install-time code in a sandbox before delivery. With an earlier version of the rules it stopped a further 19 of 400 samples. I have not measured it with the current ones. The malware feed adds packages that somebody has already reported.
 

@@ -4,6 +4,9 @@ go 1.27.5
 
 require mvdan.cc/sh/v3 v3.15.0
 
+// Refuses to install Next.js and Expo.
+retract v0.1.5
+
 // Blocks every setuptools wheel, which breaks most Python installs from source.
 retract v0.1.3
 

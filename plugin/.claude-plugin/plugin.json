@@ -1,6 +1,6 @@
 {
   "name": "landwaiter",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Inspects packages, repositories and scripts before your agent can use them",
   "author": { "name": "Aryan Bonigala", "url": "https://github.com/aryanbonigala" },
   "homepage": "https://github.com/aryanbonigala/landwaiter",

@@ -187,6 +187,9 @@ func (a *analysis) file(e *artifact.Entry) {
 		if r.id == "beacon.install" && a.ref.Kind == artifact.File {
 			sev = Low // installers look at the machine they are installing on
 		}
+		if r.id == "exec.fetched-import" && a.ref.Kind == artifact.NPM && devLoaders.MatchString(a.ref.Source) && reDevEval.Match(e.Data) {
+			sev = Medium
+		}
 		if r.correlated && sev == Critical && !close(r, caps, hits) {
 			// Unrelated parts of a large bundle are weaker evidence.
 			sev = High
@@ -199,6 +202,14 @@ func (a *analysis) file(e *artifact.Entry) {
 			Path: e.Path, Line: line(e.Data, loc.off), Excerpt: excerpt(e.Data, loc), Fix: r.fix})
 	}
 }
+
+// devLoaders are packages that bring the loader React Native uses during
+// development, which runs what the developer's own machine sends. Expo and
+// Reanimated need them. The address is where the package was downloaded, so
+// that no other package can claim to be one.
+var devLoaders = regexp.MustCompile(`^https://registry\.(?:npmjs\.org|yarnpkg\.com)/(?:@expo/log-box|expo-sqlite|react-native-worklets)/-/`)
+
+var reDevEval = regexp.MustCompile(`\bglobalEvalWithSourceUrl\(\w+,\s*\w+\)|\bglobalThis\.evalWithSourceUrl\(\w+,\s*\w+\)|\breturn eval\(body\);\s*throw new Error\(.Failed to load split bundle from URL:`)
 
 // close reports whether the capabilities a rule combines occur near each other.
 func close(r rule, caps capability, hits map[capability]hit) bool {
@@ -233,7 +244,8 @@ func excerpt(b []byte, h hit) string {
 	return string(s)
 }
 
-// maxBlank invisible characters in a row have no use in a program.
+// maxBlank different invisible characters in a row have no use in a program.
+// A few zero-width spaces do not count: React pads labels with up to nine.
 const maxBlank = 8
 
 // hiddenText finds characters that make a file read differently to a person
@@ -242,15 +254,19 @@ func (a *analysis) hiddenText(e *artifact.Entry) {
 	if a.contextOf(e.Path) == ctxInert && !reDoc.MatchString(e.Path) {
 		return
 	}
-	var tags, bidi, first, firstBidi, blank, blankRun, firstBlank int
+	var tags, bidi, first, firstBidi, blank, blankRun, blankAt, firstBlank int
+	var blankFirst rune
+	mixed := false
 	for i, r := range string(e.Data) {
 		// Variation selectors and zero-width characters. Text uses one at a time.
 		if r >= 0xE0100 && r <= 0xE01EF || r >= 0xFE00 && r <= 0xFE0E || r >= 0x200B && r <= 0x200D || r == 0x2060 {
 			if blankRun++; blankRun == 1 {
-				firstBlank = i
+				blankAt, blankFirst, mixed = i, r, false
 			}
-			blank = max(blank, blankRun)
-		} else if blank < maxBlank {
+			if mixed = mixed || r != blankFirst; (mixed || r != 0x200B || blankRun > 2*maxBlank) && blankRun > blank {
+				blank, firstBlank = blankRun, blankAt
+			}
+		} else {
 			blankRun = 0
 		}
 		switch {
