@@ -20,6 +20,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -57,7 +58,8 @@ func Load(dir string) (*Authority, error) {
 	}
 	// Commands started together would otherwise each create one, and leave the
 	// key of the first beside the certificate of the second.
-	lock, err := os.Open(dir)
+	// A file, because a lock on NFS needs something opened for writing.
+	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +84,9 @@ func Load(dir string) (*Authority, error) {
 				return nil, err
 			}
 		}
-	case errors.Is(err, os.ErrNotExist):
+	// v0.1.4 and older could leave the key of one beside the certificate of
+	// another. Neither is of use then.
+	case errors.Is(err, os.ErrNotExist), strings.Contains(err.Error(), "private key does not match public key"):
 		if err := a.create(); err != nil {
 			return nil, err
 		}

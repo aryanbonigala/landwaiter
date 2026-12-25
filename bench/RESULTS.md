@@ -4,9 +4,11 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 25 December 2026
 
+**What v0.1.5 got wrong.** It refuses to install Next.js and Expo. Both contain harmless code that my new rules took for an attack, and none of my samples contained them, because I had drawn those at random. `stacks.sh` now installs 21 popular stacks with everything they depend on before a release. v0.1.6 (rule set `2026.12.25-9`) corrects this, and closes 19 gaps that a review of v0.1.5 found, among them one that v0.1.4 did not have. The malware tables below were measured before these changes. Of the same 771 samples it stops 667, two more than v0.1.5.
+
 Rule set `2026.12.25-1`, extended as described under "Hijacked releases". I wrote it after reading 126 packages that the previous rules let through, and then 98 more. To test it I set aside 550 packages from the same public dataset, with names that were in neither of the samples I read. I opened none of them, froze the rules, and scanned them with the old and the new rules. No malware feed was used.
 
-| Malware, static rules alone | Previous rules (v0.1.4) | Current rules | 95% interval |
+| Malware, static rules alone | v0.1.4 | Rule set `2026.12.25-1` | 95% interval |
 |---|---|---|---|
 | npm | 153 of 300 (51.0%) | **233 of 300 (77.7%)** | 73–82% |
 | npm without self-publishing spam | 153 of 249 (61.4%) | **182 of 249 (73.1%)** | 67–78% |
@@ -14,7 +16,7 @@ Rule set `2026.12.25-1`, extended as described under "Hijacked releases". I wrot
 
 - **One family of spam explains much of the npm gain.** 51 of the 300 packages rename themselves and publish themselves again, and only the new rule for that stops them. They are a nuisance more than a danger, so the second row leaves them out.
 - **The names are new, the authors often are not.** The samples were set aside by name, so many belong to the same campaigns as packages I had read. Expect less against a campaign that is new altogether.
-- The frozen rules stopped 234 of the npm samples. Afterwards I narrowed the pattern for reading the computer's name, because of a false alarm described below, and three of the key words that decide where a pattern is tried. That let one sample through again. The table shows the rules as they are now.
+- The frozen rules stopped 234 of the npm samples. Afterwards I narrowed the pattern for reading the computer's name, because of a false alarm described below, and three of the key words that decide where a pattern is tried. That let one sample through again. The table shows the rules after that.
 - One PyPI sample could not be downloaded in the first run. I scanned it later, and both versions let it through.
 - On the packages I read while writing the rules they stop 249 of 300 and 233 of 250. That is not an estimate of anything.
 - In the sample I read, most of what still passes contains no working attack: empty placeholders, files whose payload is missing, or web pages for phishing. The rest hides in ways the rules do not recognise, or in compiled programs.
@@ -25,7 +27,7 @@ Rule set `2026.12.25-1`, extended as described under "Hijacked releases". I wrot
 |---|---|---|---|
 | v0.1.4 | 51 of 82 | 62% | 51–72% |
 | Rule set `2026.12.25-1` | 69 of 82 | 84% | 75–90% |
-| Current rules | **75 of 82** | **91%** | 83–96% |
+| Rule sets `2026.12.25-2` to `-6` (v0.1.5) | **75 of 82** | **91%** | 83–96% |
 
 - The 82 come from only 15 days, and several from the same attacks as releases I had read. All six that the last step gained belong to one attack, on `chalk` and its relatives. Expect less against a new kind of attack.
 - Six of the seven that still pass contain no harmful code themselves. They only add a dependency that does, and landwaiter inspects that one when it is downloaded. I have not tested that chain as a whole.
@@ -40,7 +42,7 @@ Rule set `2026.12.25-1`, extended as described under "Hijacked releases". I wrot
 |---|---|---|---|
 | Packages not used before | 3 of 1,683 | 0.2% | 0.1–0.5% |
 
-The three were `@loaders.gl/textures`, `@walletconnect/ethereum-provider`, and `awslambdaric`, the Python runtime of AWS Lambda, which was even blocked. I corrected the rule behind the last one after this measurement. Earlier rule sets of the same day stopped 7 of 2,043 and 5 of 1,317 other packages. On 2,093 popular packages that I used while writing the rules, 2 are stopped.
+The three were `@loaders.gl/textures`, `@walletconnect/ethereum-provider`, and `awslambdaric`, the Python runtime of AWS Lambda, which was even blocked. I corrected the rule behind the last one after this measurement. This was rule set `2026.12.25-4`. Earlier ones of the same day stopped 7 of 2,043 and 5 of 1,317 other packages, so all three together stopped 15 of 5,043 (0.3%, 0.2–0.5%). None of these samples contained Next.js or `@expo/log-box`, and a count of packages does not show how many projects one mistake affects. On 2,093 popular packages that I used while writing the rules, 2 are stopped.
 
 **Speed.** Over 206 popular packages the median scan takes 27 ms (v0.1.4: 25 ms) and the 95th percentile about 135 ms (v0.1.4: about 237 ms), with more rules. This is the average of two runs on a machine that was also doing other work.
 
