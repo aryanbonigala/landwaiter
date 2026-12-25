@@ -31,19 +31,18 @@ Rule set `2026.12.25-1`, extended as described under "Hijacked releases". I wrot
 - Six of the seven that still pass contain no harmful code themselves. They only add a dependency that does, and landwaiter inspects that one when it is downloaded. I have not tested that chain as a whole.
 - The extended rules stop 240 of the 300 npm samples in the first table and the same number for PyPI. That was the third look at those samples, so the table keeps the first.
 - Of 1,317 popular packages that I had not used before, 5 were stopped (0.4%, 0.2–0.9%), none by the rules added in this step. Before I corrected them, the new rules also stopped the React repository, Yarn 1 and Gemini CLI, which the 1,317 did not include. So I scanned 69 well-known command-line tools as well: one is still stopped, `wrangler`, and Cypress, which v0.1.4 blocked, now passes. The corrections did not change the result for any group of malware above.
-- A review before the release found four more pieces of ordinary code that were stopped: a socket connected to a program that is not a shell, `nc -vze`, and two that only mention the path of an SSH key. The popular packages contain little code of that kind. So I chose 200 packages for SSH, sockets, containers, cloud services and credentials, and scanned the 303 archives of theirs that I could get, wheels and source. After the correction (rule set `2026.12.25-3`) one is stopped: `circus`, whose source archive has an old script that downloads code and runs it. Again no group of malware changed. Of 30 other popular repositories, one was stopped, Ghost, by an older rule about instructions for agents.
+- Of 30 popular repositories that I had not used before, one was stopped, Ghost, by an older rule about instructions for agents.
+- Two reviews before the release found more ordinary code that was stopped: a socket connected to a program that is not a shell, `nc -vze`, installers that only mention the path of an SSH key, and private or well-known addresses. I corrected the rules (now `2026.12.25-6`) and scanned 303 archives of 200 packages for SSH, sockets, containers, cloud services and credentials, chosen by hand. One is stopped: `circus`, whose source archive has an old script that downloads code and runs it. The result for every one of the 771 malware samples above stayed the same.
 
-**Ordinary packages stopped by mistake.** This was measured before the last extension. For this I drew random samples from the 8,000 most downloaded packages of each registry, after freezing the rules, partly as wheels and partly as Python source archives. They hold 2,281 different packages. I left out 238 that I had also used while writing the rules.
+**Ordinary packages stopped by mistake.** Random samples from the 12,000 most downloaded packages of each registry, wheels and source archives, drawn after I froze the rules. I left out every package that I had scanned before.
 
 | | Stopped | Rate | 95% interval |
 |---|---|---|---|
-| Packages not used before | 7 of 2,043 | 0.3% | 0.2–0.7% |
+| Packages not used before | 3 of 1,683 | 0.2% | 0.1–0.5% |
 
-Two of the seven were new: `@posthog/cli`, which I then fixed, and `unsloth-zoo`, a scanner that contains the patterns it looks for. The previous rules stop the other five as well. On another 2,093 popular packages, which I used while writing the rules, 2 are stopped. `hard_benign.sh` stops the same five items as before (Cypress, the Docker and Ollama scripts, PayloadsAllTheThings, and nx because that release was less than 48 hours old).
+The three were `@loaders.gl/textures`, `@walletconnect/ethereum-provider`, and `awslambdaric`, the Python runtime of AWS Lambda, which was even blocked. I corrected the rule behind the last one after this measurement. Earlier rule sets of the same day stopped 7 of 2,043 and 5 of 1,317 other packages. On 2,093 popular packages that I used while writing the rules, 2 are stopped.
 
-I also cloned 48 popular repositories through the gateway, with the previous and the current rules. Neither stopped any for its contents, and `yarnpkg/berry` could not be fetched for inspection with either. Security tools remain the exception: they contain the patterns that they look for. Landwaiter's own source is stopped too, and I have not made an exemption for it, because malware could claim it.
-
-**Speed.** The scanner now looks for all its key words in one pass. Over 2,093 popular packages the median scan went from 41 to 30 ms and the 95th percentile from 942 to 245 ms, with more rules. The machine was doing other work at the time.
+**Speed.** Over 206 popular packages the median scan takes 27 ms (v0.1.4: 25 ms) and the 95th percentile about 135 ms (v0.1.4: about 237 ms), with more rules. This is the average of two runs on a machine that was also doing other work.
 
 # Earlier measurements
 
