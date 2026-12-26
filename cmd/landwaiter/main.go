@@ -162,11 +162,12 @@ func serve(h string, args []string) error {
 	if err != nil {
 		return err
 	}
-	authority, err := ca.Repair(filepath.Join(h, "ca"))
+	l, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
 	}
-	l, err := net.Listen("tcp", *addr)
+	// After the port is taken, so that no other gateway is using the certificate.
+	authority, err := ca.Repair(filepath.Join(h, "ca"))
 	if err != nil {
 		return err
 	}

@@ -68,6 +68,8 @@ Package registries from your own settings are inspected too. Before a command th
 
 Hosts that are not known for downloads are tunnelled without decryption, except when the client is `curl`, `wget` or `git`. Go programs on macOS are always tunnelled, because they ignore the certificate setting.
 
+A download can start at an inspected host and be redirected to one that would be tunnelled. For `GET` and `HEAD` the gateway follows such a redirect itself and inspects what comes back, judged by both the first and the last address. It sends only `User-Agent` and `Accept` along, so a download that needs a login at the second host fails. In enforced mode every step has to be allowed by the policy. Other redirects go back to the client with the address written out plainly, because programs disagree on how to read odd ones. An address that cannot be read clearly is refused.
+
 ## Trusted computing base
 
 Go's standard library, one dependency (`mvdan.cc/sh`, a shell parser used only by the hook), and the system `git`. Rules and policy are plain Go and JSON. A YARA or Semgrep engine would add detection but also a large parser for hostile input, so it should run in its own sandbox if it is added.

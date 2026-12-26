@@ -2,7 +2,9 @@
 
 The first section is about the current rules. The sections after it were measured with earlier ones and are kept as they were.
 
-## Current rules, 25 December 2026
+## Current rules, 26 December 2026
+
+**v0.1.7** (rule set `2026.12.26-1`) closes a gap in how downloads are followed, and changes the rules only a little. I ran the measurements for v0.1.6 below again: it stops the same 667 of 771 malware samples, the same 4 popular packages and the same 3 items of `hard_benign.sh`, and all 21 stacks install. These are the same samples as before, so this shows that nothing got worse, not how well it does against something new.
 
 **What v0.1.5 got wrong.** It refuses to install Next.js and Expo. Both contain harmless code that my new rules took for an attack, and none of my samples contained them, because I had drawn those at random. v0.1.6 (rule set `2026.12.25-17`) corrects this. `stacks.sh` now installs 21 popular stacks with everything they depend on, and all 21 went through. Install scripts are inspected there but not run.
 

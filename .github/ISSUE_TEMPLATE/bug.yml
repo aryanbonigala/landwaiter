@@ -12,5 +12,5 @@ body:
     validations: { required: true }
   - type: input
     id: env
-    attributes: { label: Versions, description: "`landwaiter version`, your operating system, and the agent or package manager with its version.", placeholder: "landwaiter v0.1.6, macOS 26.3, npm 11.19.1" }
+    attributes: { label: Versions, description: "`landwaiter version`, your operating system, and the agent or package manager with its version.", placeholder: "landwaiter v0.1.7, macOS 26.3, npm 11.19.1" }
     validations: { required: true }

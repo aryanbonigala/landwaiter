@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -89,7 +90,13 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 		http.Error(w, "landwaiter: upstream request failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { resp.Body.Close() }()
+	if then != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if resp, err = g.follow(r, out.URL, resp); err != nil {
+			http.Error(w, "landwaiter: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+	}
 	if then != nil && resp.StatusCode < 300 && r.Method != http.MethodHead {
 		then(w, r, scheme, host, resp)
 		return
@@ -97,6 +104,51 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 	copyHeader(w, resp)
 	w.WriteHeader(resp.StatusCode)
 	flushCopy(w, resp.Body)
+}
+
+// follow fetches what lies behind a redirect to a host that the gateway would
+// only tunnel. The client would otherwise go there itself, past the inspection.
+// It always returns a response that the caller has to close.
+func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*http.Response, error) {
+	for hops := 0; ; hops++ {
+		loc := resp.Header.Get("Location")
+		if resp.StatusCode/100 != 3 || loc == "" { // curl follows every 3xx
+			return resp, nil
+		}
+		to, err := from.Parse(loc)
+		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
+			return resp, errors.New("cannot tell where the redirect leads")
+		}
+		// After the first step the client no longer knows where it is.
+		how := g.route(strings.TrimSuffix(strings.ToLower(to.Hostname()), "."), "")
+		if hops == 0 && how != tunnel {
+			// The client gets the address as it was understood here. Node, for
+			// one, reads a backslash as a slash and would go to another host.
+			resp.Header.Set("Location", to.String())
+			return resp, nil
+		}
+		if how == refuse || g.Enforced && (to.Scheme != "https" || to.Port() != "" && to.Port() != "443") {
+			return resp, errors.New("redirect leads outside the enforced egress policy")
+		}
+		if hops == 10 {
+			return resp, errors.New("too many redirects")
+		}
+		next, err := http.NewRequestWithContext(r.Context(), r.Method, to.String(), nil)
+		if err != nil {
+			return resp, err
+		}
+		// Nothing else, because the other headers may hold credentials.
+		for _, h := range []string{"User-Agent", "Accept"} {
+			next.Header.Set(h, r.Header.Get(h))
+		}
+		got, err := g.transport.RoundTrip(next)
+		if err != nil {
+			return resp, fmt.Errorf("upstream request failed: %w", err)
+		}
+		got.Header.Del("Set-Cookie") // it would count for the first host
+		resp.Body.Close()
+		resp, from = got, to
+	}
 }
 
 func copyHeader(w http.ResponseWriter, resp *http.Response) {
@@ -147,7 +199,8 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 			return
 		}
 	}
-	inspect := !stream && isArtifact(name, r.URL.Path, ct, head)
+	at := resp.Request.URL // elsewhere if a redirect was followed
+	inspect := !stream && (isArtifact(name, r.URL.Path, ct, head) || isArtifact(at.Hostname(), at.Path, ct, head))
 	// A JSON object is metadata, whatever type the registry claims.
 	if isNpmMetadata(name, r) && (!inspect || bytes.HasPrefix(bytes.TrimSpace(head), []byte("{"))) {
 		g.npmMetadata(w, r, name, resp, body)
@@ -165,6 +218,9 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 		ref.Private = found && !g.named(name)
 	}
 	ref.Source = sourceURL(scheme, host, r.URL)
+	if ref.Kind == artifact.File && !runnableName(r.URL.Path) && runnableName(at.Path) {
+		ref.Source = sourceURL(at.Scheme, at.Host, at) // the name decides which rules apply
+	}
 	unnamed := ref.Kind == artifact.File && matchHost(name, registryHosts)
 	rec, spool, err := g.investigate(r.Context(), ref, unnamed, body, resp.ContentLength, resp.Header.Get("Last-Modified"))
 	if err != nil && r.Context().Err() != nil {
