@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	"net/http/cookiejar"
 	"os"
 	"path"
 	"path/filepath"
@@ -92,7 +92,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 	}
 	defer func() { resp.Body.Close() }()
 	if then != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		if resp, err = g.follow(r, out.URL, resp); err != nil {
+		if resp, err = g.follow(r, out, resp); err != nil {
 			http.Error(w, "landwaiter: "+err.Error(), http.StatusBadGateway)
 			return
 		}
@@ -106,28 +106,14 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 	flushCopy(w, resp.Body)
 }
 
-// next decides what would happen if the client itself went on to host. A tunnel is
-// judged by the name in CONNECT and a plain request by its own, and curl and
-// Python can send different ones.
-func (g *Gateway) next(r *http.Request, scheme, host string) mode {
-	connect, tunnelled := r.Context().Value(agentKey{}).(string)
-	switch {
-	case !tunnelled && (scheme == "http" || isGitService(r) && strings.HasPrefix(r.UserAgent(), "git/")):
-		// Git goes by the same name everywhere. It has to see the redirect, because
-		// it sends its next request to the new address.
-		return g.route(host, r.UserAgent())
-	case scheme == "http" && g.route(host, r.UserAgent()) != inspect:
-		return g.route(host, r.UserAgent())
-	}
-	return g.route(host, connect) // some clients open a tunnel for plain HTTP too
-}
-
 // follow fetches what lies behind a redirect to a host that the gateway would
 // only tunnel. The client would otherwise go there itself, past the inspection.
-// As soon as the way leads to an inspected host, the client continues by itself,
-// with its own login and under the address that names the package.
-// It always returns a response that the caller has to close.
-func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*http.Response, error) {
+// This includes curl and wget, although they are inspected everywhere: their next
+// request would not show where the download began, and that decides how it is
+// judged. It always returns a response that the caller has to close.
+func (g *Gateway) follow(r, out *http.Request, resp *http.Response) (*http.Response, error) {
+	from, sameSite := out.URL, true
+	jar, _ := cookiejar.New(nil)
 	for hops := 0; ; hops++ {
 		loc := resp.Header.Get("Location")
 		if resp.StatusCode/100 != 3 || loc == "" { // curl follows every 3xx
@@ -137,12 +123,8 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
 			return resp, errors.New("cannot tell where the redirect leads")
 		}
-		host := strings.TrimRight(strings.ToLower(to.Hostname()), ".")
-		how := g.next(r, to.Scheme, host)
-		if how == inspect && g.route(host, "") == tunnel && runnableName(r.URL.Path) && !runnableName(to.Path) {
-			how = tunnel // the next request would no longer show what kind of file it is
-		}
-		if how == inspect || hops == 0 && how == refuse {
+		how := g.route(strings.TrimRight(strings.ToLower(to.Hostname()), "."), "")
+		if hops == 0 && (how != tunnel || gitGoesOn(r)) {
 			// The client gets the address as it was understood here. Node, for
 			// one, reads a backslash as a slash and would go to another host.
 			resp.Header.Set("Location", to.String())
@@ -158,21 +140,42 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil {
 			return resp, err
 		}
-		// Nothing else, because the other headers may hold credentials.
-		for _, h := range []string{"User-Agent", "Accept"} {
-			next.Header.Set(h, r.Header.Get(h))
+		// The login of the client is for the site that it asked, as long as the way
+		// has not left it.
+		sameSite = sameSite && to.Scheme == from.Scheme && strings.EqualFold(to.Host, from.Host)
+		if sameSite {
+			next.Header = out.Header.Clone()
+			jar.SetCookies(from, resp.Cookies())
+			for _, c := range jar.Cookies(to) {
+				next.AddCookie(c)
+			}
+		} else {
+			for _, h := range []string{"User-Agent", "Accept"} {
+				next.Header.Set(h, r.Header.Get(h))
+			}
 		}
 		got, err := g.transport.RoundTrip(next)
 		if err != nil {
 			return resp, fmt.Errorf("upstream request failed: %w", err)
 		}
 		// These would count for the first address.
-		for _, h := range []string{"Set-Cookie", "Cache-Control", "Expires", "Age"} {
+		if !sameSite {
+			got.Header.Del("Set-Cookie")
+		}
+		for _, h := range []string{"Cache-Control", "Expires", "Age"} {
 			got.Header.Del(h)
 		}
 		resp.Body.Close()
 		resp, from = got, to
 	}
+}
+
+// gitGoesOn reports whether r comes from git, which has to see a redirect because
+// it sends its next request to the new address. It is inspected there. A tunnel
+// is judged by the name in CONNECT, so that has to be git's too.
+func gitGoesOn(r *http.Request) bool {
+	connect, tunnelled := r.Context().Value(agentKey{}).(string)
+	return isGitService(r) && strings.HasPrefix(r.UserAgent(), "git/") && (!tunnelled || strings.HasPrefix(connect, "git/"))
 }
 
 func copyHeader(w http.ResponseWriter, resp *http.Response) {
@@ -279,6 +282,9 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 		return
 	}
 	ref := identify(name, r.URL.EscapedPath())
+	if ref.Kind == artifact.File {
+		ref = identify(at.Hostname(), at.EscapedPath())
+	}
 	if found := matchHost(name, g.found()); found || matchHost(name, g.Policy.InspectHosts) {
 		ref = asPython(ref, r.URL.EscapedPath(), r.UserAgent())
 		ref.Private = found && !g.named(name)
