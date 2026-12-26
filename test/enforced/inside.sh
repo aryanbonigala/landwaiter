@@ -12,7 +12,7 @@ ok "npm install through the gateway" npm install --no-fund --no-audit is-odd
 ok "npm audit works" npm audit
 ok "pip install through the gateway" pip install --quiet --target /tmp/py six
 ok "shallow git clone through the gateway" git clone -q --depth 1 https://github.com/expressjs/cors /tmp/cors
-ok "curl an installer through the gateway" curl -sf -o /tmp/nvm.sh https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh
+ok "curl an installer through the gateway" curl -sSf -o /tmp/nvm.sh https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh
 no "installer from a host outside the policy" curl -sf -m 8 -o /tmp/rustup.sh https://sh.rustup.rs
 
 # Uninspected content does not arrive.
