@@ -10,12 +10,13 @@ import (
 )
 
 var (
-	reNPM    = regexp.MustCompile(`^/(?:.*?/)??((?:@[^/]+/)?[^/@]+)/-/(?:@[^/]+/)?([^/]+)\.tgz$`)
-	reWheel  = regexp.MustCompile(`^([A-Za-z0-9._]+)-([^-]+)(?:-\d[^-]*)?-[^-]+-[^-]+-[^-]+\.whl$`)
-	reSdist  = regexp.MustCompile(`^(.+)-([^-]+)\.(?:tar\.gz|tar\.bz2|zip|tgz)$`)
-	reCrate  = regexp.MustCompile(`^/(?:api/v1/)?crates/([^/]+)/(?:([^/]+)/download|[^/]+-(\d[^/]*)\.crate)$`)
-	rePython = regexp.MustCompile(`(?i)^(?:pip|uv|poetry|pdm)/`)
-	reSepRun = regexp.MustCompile(`[-_.]+`)
+	reNPM       = regexp.MustCompile(`^/(?:.*?/)??((?:@[^/]+/)?[^/@]+)/-/(?:@[^/]+/)?([^/]+)\.tgz$`)
+	reMirrorCDN = regexp.MustCompile(`^/packages/((?:@[^/]+/)?[^/@]+)/([^/]+)/[^/]+\.tgz$`)
+	reWheel     = regexp.MustCompile(`^([A-Za-z0-9._]+)-([^-]+)(?:-\d[^-]*)?-[^-]+-[^-]+-[^-]+\.whl$`)
+	reSdist     = regexp.MustCompile(`^(.+)-([^-]+)\.(?:tar\.gz|tar\.bz2|zip|tgz)$`)
+	reCrate     = regexp.MustCompile(`^/(?:api/v1/)?crates/([^/]+)/(?:([^/]+)/download|[^/]+-(\d[^/]*)\.crate)$`)
+	rePython    = regexp.MustCompile(`(?i)^(?:pip|uv|poetry|pdm)/`)
+	reSepRun    = regexp.MustCompile(`[-_.]+`)
 )
 
 // identify derives a package identity from the URL a registry serves it at.
@@ -29,6 +30,9 @@ func identify(host, p string) artifact.Ref {
 		if v, ok := strings.CutPrefix(m[2], short+"-"); ok {
 			return artifact.Ref{Kind: artifact.NPM, Name: name, Version: v}
 		}
+	}
+	if m := reMirrorCDN.FindStringSubmatch(p); m != nil && host == "cdn.npmmirror.com" {
+		return artifact.Ref{Kind: artifact.NPM, Name: m[1], Version: m[2]}
 	}
 	file := path.Base(p)
 	if host == "files.pythonhosted.org" || strings.HasSuffix(file, ".whl") {

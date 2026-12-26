@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/base64"
+	"net/http"
 	"regexp"
 	"strings"
 )
@@ -28,6 +29,17 @@ func withSession(ctx context.Context, header string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, sessionKey{}, user)
+}
+
+type agentKey struct{}
+
+// agent is what the client called itself when it opened the tunnel, because that
+// decides whether its next connection is inspected.
+func agent(r *http.Request) string {
+	if s, ok := r.Context().Value(agentKey{}).(string); ok {
+		return s
+	}
+	return r.UserAgent()
 }
 
 func session(ctx context.Context) string {

@@ -198,15 +198,22 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "landwaiter is a proxy, not a web server", http.StatusBadRequest)
 		return
 	}
-	host := strings.ToLower(r.URL.Hostname())
+	host := strings.TrimRight(strings.ToLower(r.URL.Hostname()), ".")
+	target := host
+	if strings.Contains(host, ":") {
+		target = "[" + host + "]"
+	}
+	if p := r.URL.Port(); p != "" {
+		target += ":" + p
+	}
 	switch g.route(host, r.UserAgent()) {
 	case refuse:
 		g.refuse(w, r, host, "host is outside the enforced egress policy")
 	case tunnel:
 		g.logTunnel(host)
-		g.forward(w, r, "http", r.URL.Host, nil)
+		g.forward(w, r, "http", target, nil)
 	default:
-		g.handle(w, r, "http", r.URL.Host)
+		g.handle(w, r, "http", target)
 	}
 }
 
@@ -216,7 +223,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad CONNECT target", http.StatusBadRequest)
 		return
 	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	host = strings.TrimRight(strings.ToLower(host), ".")
 	how := g.route(host, r.UserAgent())
 	if g.Enforced && port != "443" {
 		how = refuse
@@ -259,7 +266,8 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	serve := func(c net.Conn, scheme string) {
 		serveConn(c, http.HandlerFunc(func(w http.ResponseWriter, inner *http.Request) {
-			g.handle(w, inner.WithContext(context.WithValue(inner.Context(), sessionKey{}, session(r.Context()))), scheme, target)
+			ctx := context.WithValue(inner.Context(), sessionKey{}, session(r.Context()))
+			g.handle(w, inner.WithContext(context.WithValue(ctx, agentKey{}, r.UserAgent())), scheme, target)
 		}), g.Log)
 	}
 	// npm also asks for a tunnel to registries that use plain HTTP.

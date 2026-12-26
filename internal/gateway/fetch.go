@@ -97,7 +97,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 			return
 		}
 	}
-	if then != nil && resp.StatusCode < 300 && r.Method != http.MethodHead {
+	if then != nil && r.Method != http.MethodHead {
 		then(w, r, scheme, host, resp)
 		return
 	}
@@ -108,6 +108,8 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 
 // follow fetches what lies behind a redirect to a host that the gateway would
 // only tunnel. The client would otherwise go there itself, past the inspection.
+// As soon as the way leads to an inspected host, the client continues by itself,
+// with its own login and under the address that names the package.
 // It always returns a response that the caller has to close.
 func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*http.Response, error) {
 	for hops := 0; ; hops++ {
@@ -119,9 +121,8 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
 			return resp, errors.New("cannot tell where the redirect leads")
 		}
-		// After the first step the client no longer knows where it is.
-		how := g.route(strings.TrimSuffix(strings.ToLower(to.Hostname()), "."), "")
-		if hops == 0 && how != tunnel {
+		how := g.route(strings.TrimRight(strings.ToLower(to.Hostname()), "."), agent(r))
+		if how == inspect || hops == 0 && how == refuse {
 			// The client gets the address as it was understood here. Node, for
 			// one, reads a backslash as a slash and would go to another host.
 			resp.Header.Set("Location", to.String())
@@ -145,7 +146,10 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil {
 			return resp, fmt.Errorf("upstream request failed: %w", err)
 		}
-		got.Header.Del("Set-Cookie") // it would count for the first host
+		// These would count for the first address.
+		for _, h := range []string{"Set-Cookie", "Cache-Control", "Expires", "Age"} {
+			got.Header.Del(h)
+		}
 		resp.Body.Close()
 		resp, from = got, to
 	}
@@ -161,6 +165,22 @@ func copyHeader(w http.ResponseWriter, resp *http.Response) {
 	if resp.ContentLength >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
+}
+
+// textOnly stops at the first NUL byte, unless any is set. Text has none, and an
+// archive that passes for text has one before the content of its first file.
+type textOnly struct {
+	io.Reader
+	any, binary bool
+}
+
+func (t *textOnly) Read(p []byte) (int, error) {
+	n, err := t.Reader.Read(p)
+	if i := bytes.IndexByte(p[:n], 0); i >= 0 && !t.any {
+		t.binary = true
+		return i, io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 func flushCopy(w http.ResponseWriter, r io.Reader) {
@@ -186,12 +206,34 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	name := strings.Split(host, ":")[0]
 	body := bufio.NewReaderSize(resp.Body, 64<<10)
 	ct := resp.Header.Get("Content-Type")
-	stream := !g.Enforced && strings.HasPrefix(ct, "text/event-stream") && !matchHost(name, artifactHosts)
+	at := resp.Request.URL // elsewhere if a redirect was followed
+	stream := resp.StatusCode < 300 && !g.Enforced && strings.HasPrefix(ct, "text/event-stream") && !g.named(name) && !matchHost(name, g.found()) &&
+		!runnableName(r.URL.Path) && !runnableName(at.Path)
+	if stream {
+		// An event starts with a field name, a colon or an empty line. Waiting for
+		// more than one byte could hold up a live stream.
+		b, _ := body.Peek(1)
+		stream = len(b) == 0 || strings.Contains("deir:\r\n", string(b))
+	}
 	var head []byte
 	if !stream {
 		head, _ = body.Peek(512)
 	}
 	enc := strings.ToLower(resp.Header.Get("Content-Encoding"))
+	if resp.StatusCode >= 300 {
+		// Many clients take the body of such a reply for the file. A message is
+		// passed on, anything that would have to be inspected is left out.
+		copyHeader(w, resp)
+		if resp.StatusCode < 400 || enc != "" && enc != "identity" || isArtifact(name, r.URL.Path, ct, head) || isArtifact(at.Hostname(), at.Path, ct, head) {
+			w.Header().Del("Content-Encoding")
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(resp.StatusCode)
+			return
+		}
+		w.WriteHeader(resp.StatusCode)
+		flushCopy(w, body)
+		return
+	}
 	if enc != "" && enc != "identity" {
 		// We asked for no encoding. Some file servers label .tar.gz files this way.
 		if artifact.Sniff(head) == artifact.FmtUnknown || enc != "gzip" && enc != "x-gzip" {
@@ -199,7 +241,6 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 			return
 		}
 	}
-	at := resp.Request.URL // elsewhere if a redirect was followed
 	inspect := !stream && (isArtifact(name, r.URL.Path, ct, head) || isArtifact(at.Hostname(), at.Path, ct, head))
 	// A JSON object is metadata, whatever type the registry claims.
 	if isNpmMetadata(name, r) && (!inspect || bytes.HasPrefix(bytes.TrimSpace(head), []byte("{"))) {
@@ -209,7 +250,12 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	if !inspect {
 		copyHeader(w, resp)
 		w.WriteHeader(resp.StatusCode)
-		flushCopy(w, body)
+		text := &textOnly{Reader: body, any: !stream}
+		flushCopy(w, text)
+		if text.binary {
+			g.log(ledger.Event{Session: session(r.Context()), Type: "refused", Verdict: policy.Blocked, Label: name + r.URL.Path, Reasons: []string{"an event stream turned out to be a file"}})
+			panic(http.ErrAbortHandler) // so that the client sees a failed download
+		}
 		return
 	}
 	ref := identify(name, r.URL.EscapedPath())
