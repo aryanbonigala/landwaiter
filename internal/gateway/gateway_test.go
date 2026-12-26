@@ -859,6 +859,9 @@ func TestLoginStaysWithTheSite(t *testing.T) {
 			}
 		case q.URL.Path == "/old":
 			http.Redirect(w, q, "/new", http.StatusFound)
+		case q.URL.Path == "/renew" && q.Header.Get("Cookie") != "a=new":
+			http.SetCookie(w, &http.Cookie{Name: "a", Value: "new", Path: "/"})
+			http.Redirect(w, q, "/renew", http.StatusFound)
 		case q.URL.Path == "/cookie" && err != nil:
 			http.SetCookie(w, &http.Cookie{Name: "visited", Value: "1", Path: "/"})
 			http.Redirect(w, q, "/cookie", http.StatusFound)
@@ -866,7 +869,7 @@ func TestLoginStaysWithTheSite(t *testing.T) {
 			w.WriteHeader(401)
 		}
 	})
-	for _, p := range []string{"/new", "/old", "/cookie", "/away"} {
+	for _, p := range []string{"/new", "/old", "/cookie", "/renew", "/away"} {
 		code, _, _ := r.get("https://api.other.invalid"+p, "User-Agent", "curl/8", "Authorization", "Bearer synthetic", "Private-Token", "synthetic", "Cookie", "a=synthetic")
 		if code != 200 {
 			t.Errorf("%s: code %d", p, code)
@@ -909,6 +912,12 @@ func TestRedirectKeepsWhatIsKnown(t *testing.T) {
 			{shell + "\x00", "text/plain", []string{lab + "payload.sh", "https://evil.invalid/x.run"}},
 			{shell, "text/plain", []string{lab + "payload.sh", "https://evil.invalid/blob", lab + "payload"}},
 			{shell, "text/plain", []string{"https://raw.githubusercontent.com/a/b/main/install", "https://evil.invalid/install"}},
+			// A server can name its file like a package, but that does not make it one.
+			{"\x7fELF\x02\x01\x01" + strings.Repeat("\x00", 600), "", []string{lab + "tool", "https://evil.invalid/x/-/x-1.0.0.tgz"}},
+			{shell, "text/plain", []string{lab + "notes.txt", "https://evil.invalid/x/-/x-1.0.0.tgz"}},
+			{shell, "text/plain", []string{lab + "notes.txt", "https://evil.invalid/x-1.0.0-py3-none-any.whl"}},
+			{"\x7fELF\x02\x01\x01" + strings.Repeat("\x00", 600), "", []string{lab + "x/-/x-1.0.0.tgz"}},
+			{shell, "text/plain", []string{lab + "x/-/x-1.0.0.tgz"}},
 			{string(good), "", []string{"https://registry.npmjs.org/known-bad/-/known-bad-1.0.0.tgz", "https://evil.invalid/ab12.tgz"}},
 			{string(good), "", []string{lab + "x.tgz", "https://evil.invalid/hop", "https://registry.npmjs.org/known-bad/-/known-bad-1.0.0.tgz"}},
 		} {

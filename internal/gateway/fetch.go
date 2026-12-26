@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,7 +147,16 @@ func (g *Gateway) follow(r, out *http.Request, resp *http.Response) (*http.Respo
 		if sameSite {
 			next.Header = out.Header.Clone()
 			jar.SetCookies(from, resp.Cookies())
-			for _, c := range jar.Cookies(to) {
+			set := jar.Cookies(to)
+			if len(set) > 0 {
+				next.Header.Del("Cookie")
+			}
+			for _, c := range out.Cookies() { // a renewed one replaces that of the client
+				if len(set) > 0 && !slices.ContainsFunc(set, func(n *http.Cookie) bool { return n.Name == c.Name }) {
+					next.AddCookie(c)
+				}
+			}
+			for _, c := range set {
 				next.AddCookie(c)
 			}
 		} else {
@@ -171,8 +181,9 @@ func (g *Gateway) follow(r, out *http.Request, resp *http.Response) (*http.Respo
 }
 
 // gitGoesOn reports whether r comes from git, which has to see a redirect because
-// it sends its next request to the new address. It is inspected there. A tunnel
-// is judged by the name in CONNECT, so that has to be git's too.
+// it sends its next request to the new address. It is inspected there, unless the
+// policy of enforced mode allows the host without inspection. A tunnel is judged
+// by the name in CONNECT, so that has to be git's too.
 func gitGoesOn(r *http.Request) bool {
 	connect, tunnelled := r.Context().Value(agentKey{}).(string)
 	return isGitService(r) && strings.HasPrefix(r.UserAgent(), "git/") && (!tunnelled || strings.HasPrefix(connect, "git/"))
@@ -282,12 +293,15 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 		return
 	}
 	ref := identify(name, r.URL.EscapedPath())
-	if ref.Kind == artifact.File {
-		ref = identify(at.Hostname(), at.EscapedPath())
+	if last := at.Hostname(); ref.Kind == artifact.File && (matchHost(last, npmHosts) || matchHost(last, registryHosts) || matchHost(last, []string{"crates.io", "cdn.npmmirror.com"})) {
+		ref = identify(last, at.EscapedPath()) // any other server could make up a name
 	}
 	if found := matchHost(name, g.found()); found || matchHost(name, g.Policy.InspectHosts) {
 		ref = asPython(ref, r.URL.EscapedPath(), r.UserAgent())
 		ref.Private = found && !g.named(name)
+	}
+	if !artifact.Sniff(head).CanBePackage() {
+		ref = artifact.Ref{Kind: artifact.File, Private: ref.Private} // whatever its name says
 	}
 	ref.Source = sourceURL(scheme, host, r.URL)
 	if ref.Kind == artifact.File && !runnableName(r.URL.Path) && runnableName(at.Path) {

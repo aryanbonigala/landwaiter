@@ -126,6 +126,10 @@ func (f Format) IsArchive() bool {
 	return f == fmtGzip || f == fmtBzip2 || f == fmtZip || f == fmtTar || f == fmtOpaque
 }
 
+// CanBePackage reports whether npm, pip or cargo could unpack the format, so far
+// as it can be inspected.
+func (f Format) CanBePackage() bool { return f.IsArchive() && f != fmtOpaque }
+
 func (o *opener) open(r *io.SectionReader, name, prefix string, depth int) error {
 	head := make([]byte, 512)
 	n, err := r.ReadAt(head, 0)
