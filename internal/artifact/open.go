@@ -126,6 +126,31 @@ func (f Format) IsArchive() bool {
 	return f == fmtGzip || f == fmtBzip2 || f == fmtZip || f == fmtTar || f == fmtOpaque
 }
 
+// IsPackage reports whether npm, pip or cargo could unpack r as a package: a zip
+// or a tar, not a single file that is merely compressed.
+func IsPackage(r io.ReaderAt, size int64) bool {
+	s := io.NewSectionReader(r, 0, size)
+	head := make([]byte, 512)
+	n, _ := s.ReadAt(head, 0)
+	var in io.Reader
+	switch head = head[:n]; Sniff(head) {
+	case fmtZip:
+		return true
+	case fmtGzip:
+		zr, err := gzip.NewReader(s)
+		if err != nil {
+			return false
+		}
+		in = zr
+	case fmtBzip2:
+		in = bzip2.NewReader(s)
+	default:
+		in = s
+	}
+	head, _ = bufio.NewReader(in).Peek(512)
+	return Sniff(head) == fmtTar || isOldTar(head)
+}
+
 func (o *opener) open(r *io.SectionReader, name, prefix string, depth int) error {
 	head := make([]byte, 512)
 	n, err := r.ReadAt(head, 0)

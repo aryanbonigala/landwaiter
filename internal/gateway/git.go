@@ -29,6 +29,8 @@ const (
 var (
 	reGitService = regexp.MustCompile(`/(?:info/refs|git-upload-pack|git-receive-pack)$`)
 	reGitDumb    = regexp.MustCompile(`/objects/(?:info/|pack/|[0-9a-f]{2}/)`)
+	reDownloader = regexp.MustCompile(`(?i)^(?:curl|wget)/`)
+	rePktLen     = regexp.MustCompile(`^[0-9a-f]{4}$`)
 	reOID        = regexp.MustCompile(`^[0-9a-f]{40}(?:[0-9a-f]{24})?$`)
 )
 
@@ -46,7 +48,7 @@ func (g *Gateway) git(w http.ResponseWriter, r *http.Request, scheme, host strin
 	case strings.HasSuffix(r.URL.Path, "/info/refs"):
 		svc := r.URL.Query().Get("service")
 		if svc == "git-upload-pack" || svc == "git-receive-pack" && !g.Enforced {
-			g.forward(w, r, scheme, host, nil)
+			g.forward(w, r, scheme, host, g.gitResponse)
 			return
 		}
 		g.refuse(w, r, label, "this git transport is not permitted")
@@ -55,7 +57,7 @@ func (g *Gateway) git(w http.ResponseWriter, r *http.Request, scheme, host strin
 			g.refuse(w, r, label, "enforced mode does not permit git push")
 			return
 		}
-		g.forward(w, r, scheme, host, nil)
+		g.forward(w, r, scheme, host, g.gitResponse)
 	case strings.HasSuffix(r.URL.Path, "/git-upload-pack") && r.Method == http.MethodPost:
 		g.uploadPack(w, r, scheme, host, label)
 	default:
@@ -110,7 +112,28 @@ func (g *Gateway) uploadPack(w http.ResponseWriter, r *http.Request, scheme, hos
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	r.ContentLength = int64(len(raw))
-	g.forward(w, r, scheme, host, nil)
+	g.forward(w, r, scheme, host, g.gitResponse)
+}
+
+// gitResponse passes on what a git server says. Anything else at such an address
+// is a file with a clever name. Not every git client gives its name, but curl and
+// wget, which are the ones that also come here from unknown servers, do. A server
+// reached through a redirect could claim anything.
+func (g *Gateway) gitResponse(w http.ResponseWriter, r *http.Request, scheme, host string, resp *http.Response) {
+	if resp.StatusCode >= 300 {
+		g.inspectResponse(w, r, scheme, host, resp)
+		return
+	}
+	body := bufio.NewReader(resp.Body)
+	head, _ := body.Peek(4)
+	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/x-git-") ||
+		reDownloader.MatchString(r.UserAgent()) || resp.Request.URL.Host != host || len(head) > 0 && !rePktLen.Match(head) {
+		g.refuse(w, r, strings.Split(host, ":")[0]+r.URL.Path, "this is not an answer from a git server to a git client")
+		return
+	}
+	copyHeader(w, resp)
+	w.WriteHeader(resp.StatusCode)
+	flushCopy(w, body)
 }
 
 func (g *Gateway) gitError(w http.ResponseWriter, r *http.Request, label, digest string, v policy.Verdict, reasons []string) {

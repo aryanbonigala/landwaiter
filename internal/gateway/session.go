@@ -30,6 +30,8 @@ func withSession(ctx context.Context, header string) context.Context {
 	return context.WithValue(ctx, sessionKey{}, user)
 }
 
+type agentKey struct{}
+
 func session(ctx context.Context) string {
 	s, _ := ctx.Value(sessionKey{}).(string)
 	return s

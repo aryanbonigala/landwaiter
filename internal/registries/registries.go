@@ -139,7 +139,7 @@ func host(raw string) string {
 	if err != nil {
 		return ""
 	}
-	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	h := strings.TrimRight(strings.ToLower(u.Hostname()), ".")
 	if ip := net.ParseIP(h); h == "" || h == "localhost" || ip != nil && ip.IsLoopback() || strings.ContainsAny(h, "$*{}%") {
 		return "" // local ones do not go through the proxy
 	}

@@ -53,6 +53,7 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Malicious dependencies, build dependencies, runtime downloads | Each is inspected as it is downloaded |
 | Substituted artifacts, changing servers | Prevented (R2) |
 | Install scripts that only the npm registry lists, not the package | Prevented for inspected registries, which include private ones from your settings |
+| A script under an address without a file ending | Recognised by its first line (`#!`) or the type the server gives. A script that has neither looks like a page and is **not inspected**, unless it comes from a host such as raw.githubusercontent.com |
 | Hostile archives | Detects traversal, links, duplicates, bombs |
 | Agent hooks, MCP definitions, traffic redirection in repositories | Detects |
 | Hidden text, known injection phrases | Detects; paraphrases pass |

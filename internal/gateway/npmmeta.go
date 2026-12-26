@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,8 +21,7 @@ func isNpmMetadata(host string, r *http.Request) bool {
 // npmMetadata sends package metadata without install scripts. npm runs the ones
 // it finds here, even if the package itself has none, and nobody inspects them.
 // Without them it reads the scripts of the package, which is inspected.
-func (g *Gateway) npmMetadata(w http.ResponseWriter, r *http.Request, name string, resp *http.Response, body io.Reader) {
-	b, err := io.ReadAll(io.LimitReader(body, maxMetadata+1))
+func (g *Gateway) npmMetadata(w http.ResponseWriter, r *http.Request, name string, resp *http.Response, b []byte, err error) {
 	if err == nil && len(b) > maxMetadata {
 		err = errors.New("too large")
 	}

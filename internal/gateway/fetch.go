@@ -12,10 +12,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	"net/http/cookiejar"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,12 +93,12 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 	}
 	defer func() { resp.Body.Close() }()
 	if then != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		if resp, err = g.follow(r, out.URL, resp); err != nil {
+		if resp, err = g.follow(r, out, resp); err != nil {
 			http.Error(w, "landwaiter: "+err.Error(), http.StatusBadGateway)
 			return
 		}
 	}
-	if then != nil && resp.StatusCode < 300 && r.Method != http.MethodHead {
+	if then != nil && r.Method != http.MethodHead {
 		then(w, r, scheme, host, resp)
 		return
 	}
@@ -108,8 +109,12 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 
 // follow fetches what lies behind a redirect to a host that the gateway would
 // only tunnel. The client would otherwise go there itself, past the inspection.
-// It always returns a response that the caller has to close.
-func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*http.Response, error) {
+// This includes curl and wget, although they are inspected everywhere: their next
+// request would not show where the download began, and that decides how it is
+// judged. It always returns a response that the caller has to close.
+func (g *Gateway) follow(r, out *http.Request, resp *http.Response) (*http.Response, error) {
+	from, sameSite := out.URL, true
+	jar, _ := cookiejar.New(nil)
 	for hops := 0; ; hops++ {
 		loc := resp.Header.Get("Location")
 		if resp.StatusCode/100 != 3 || loc == "" { // curl follows every 3xx
@@ -119,9 +124,8 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
 			return resp, errors.New("cannot tell where the redirect leads")
 		}
-		// After the first step the client no longer knows where it is.
-		how := g.route(strings.TrimSuffix(strings.ToLower(to.Hostname()), "."), "")
-		if hops == 0 && how != tunnel {
+		how := g.route(strings.TrimRight(strings.ToLower(to.Hostname()), "."), "")
+		if hops == 0 && (how != tunnel || gitGoesOn(r)) {
 			// The client gets the address as it was understood here. Node, for
 			// one, reads a backslash as a slash and would go to another host.
 			resp.Header.Set("Location", to.String())
@@ -137,18 +141,52 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil {
 			return resp, err
 		}
-		// Nothing else, because the other headers may hold credentials.
-		for _, h := range []string{"User-Agent", "Accept"} {
-			next.Header.Set(h, r.Header.Get(h))
+		// The login of the client is for the site that it asked, as long as the way
+		// has not left it.
+		sameSite = sameSite && to.Scheme == from.Scheme && strings.EqualFold(to.Host, from.Host)
+		if sameSite {
+			next.Header = out.Header.Clone()
+			jar.SetCookies(from, resp.Cookies())
+			set := jar.Cookies(to)
+			if len(set) > 0 {
+				next.Header.Del("Cookie")
+			}
+			for _, c := range out.Cookies() { // a renewed one replaces that of the client
+				if len(set) > 0 && !slices.ContainsFunc(set, func(n *http.Cookie) bool { return n.Name == c.Name }) {
+					next.AddCookie(c)
+				}
+			}
+			for _, c := range set {
+				next.AddCookie(c)
+			}
+		} else {
+			for _, h := range []string{"User-Agent", "Accept"} {
+				next.Header.Set(h, r.Header.Get(h))
+			}
 		}
 		got, err := g.transport.RoundTrip(next)
 		if err != nil {
 			return resp, fmt.Errorf("upstream request failed: %w", err)
 		}
-		got.Header.Del("Set-Cookie") // it would count for the first host
+		// These would count for the first address.
+		if !sameSite {
+			got.Header.Del("Set-Cookie")
+		}
+		for _, h := range []string{"Cache-Control", "Expires", "Age"} {
+			got.Header.Del(h)
+		}
 		resp.Body.Close()
 		resp, from = got, to
 	}
+}
+
+// gitGoesOn reports whether r comes from git, which has to see a redirect because
+// it sends its next request to the new address. It is inspected there, unless the
+// policy of enforced mode allows the host without inspection. A tunnel is judged
+// by the name in CONNECT, so that has to be git's too.
+func gitGoesOn(r *http.Request) bool {
+	connect, tunnelled := r.Context().Value(agentKey{}).(string)
+	return isGitService(r) && strings.HasPrefix(r.UserAgent(), "git/") && (!tunnelled || strings.HasPrefix(connect, "git/"))
 }
 
 func copyHeader(w http.ResponseWriter, resp *http.Response) {
@@ -161,6 +199,22 @@ func copyHeader(w http.ResponseWriter, resp *http.Response) {
 	if resp.ContentLength >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
+}
+
+// textOnly stops at the first NUL byte, unless any is set. Text has none, and an
+// archive that passes for text has one before the content of its first file.
+type textOnly struct {
+	io.Reader
+	any, binary bool
+}
+
+func (t *textOnly) Read(p []byte) (int, error) {
+	n, err := t.Reader.Read(p)
+	if i := bytes.IndexByte(p[:n], 0); i >= 0 && !t.any {
+		t.binary = true
+		return i, io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 func flushCopy(w http.ResponseWriter, r io.Reader) {
@@ -186,12 +240,34 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	name := strings.Split(host, ":")[0]
 	body := bufio.NewReaderSize(resp.Body, 64<<10)
 	ct := resp.Header.Get("Content-Type")
-	stream := !g.Enforced && strings.HasPrefix(ct, "text/event-stream") && !matchHost(name, artifactHosts)
+	at := resp.Request.URL // elsewhere if a redirect was followed
+	stream := resp.StatusCode < 300 && !g.Enforced && strings.HasPrefix(ct, "text/event-stream") && !g.named(name) && !matchHost(name, g.found()) &&
+		!runnableName(r.URL.Path) && !runnableName(at.Path)
+	if stream {
+		// An event starts with a field name, a colon or an empty line. Waiting for
+		// more than one byte could hold up a live stream.
+		b, _ := body.Peek(1)
+		stream = len(b) == 0 || strings.Contains("deir:\r\n", string(b))
+	}
 	var head []byte
 	if !stream {
 		head, _ = body.Peek(512)
 	}
 	enc := strings.ToLower(resp.Header.Get("Content-Encoding"))
+	if resp.StatusCode >= 300 {
+		// Many clients take the body of such a reply for the file. A message is
+		// passed on, anything that would have to be inspected is left out.
+		copyHeader(w, resp)
+		if resp.StatusCode < 400 || enc != "" && enc != "identity" || isArtifact(name, r.URL.Path, ct, head) || isArtifact(at.Hostname(), at.Path, ct, head) {
+			w.Header().Del("Content-Encoding")
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(resp.StatusCode)
+			return
+		}
+		w.WriteHeader(resp.StatusCode)
+		flushCopy(w, body)
+		return
+	}
 	if enc != "" && enc != "identity" {
 		// We asked for no encoding. Some file servers label .tar.gz files this way.
 		if artifact.Sniff(head) == artifact.FmtUnknown || enc != "gzip" && enc != "x-gzip" {
@@ -199,20 +275,31 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 			return
 		}
 	}
-	at := resp.Request.URL // elsewhere if a redirect was followed
 	inspect := !stream && (isArtifact(name, r.URL.Path, ct, head) || isArtifact(at.Hostname(), at.Path, ct, head))
 	// A JSON object is metadata, whatever type the registry claims.
 	if isNpmMetadata(name, r) && (!inspect || bytes.HasPrefix(bytes.TrimSpace(head), []byte("{"))) {
-		g.npmMetadata(w, r, name, resp, body)
-		return
+		b, err := io.ReadAll(io.LimitReader(body, maxMetadata+1))
+		if !inspect || err != nil || json.Valid(b) {
+			g.npmMetadata(w, r, name, resp, b, err)
+			return
+		}
+		body = bufio.NewReader(io.MultiReader(bytes.NewReader(b), body)) // a file that only starts like JSON
 	}
 	if !inspect {
 		copyHeader(w, resp)
 		w.WriteHeader(resp.StatusCode)
-		flushCopy(w, body)
+		text := &textOnly{Reader: body, any: !stream}
+		flushCopy(w, text)
+		if text.binary {
+			g.log(ledger.Event{Session: session(r.Context()), Type: "refused", Verdict: policy.Blocked, Label: name + r.URL.Path, Reasons: []string{"an event stream turned out to be a file"}})
+			panic(http.ErrAbortHandler) // so that the client sees a failed download
+		}
 		return
 	}
 	ref := identify(name, r.URL.EscapedPath())
+	if last := at.Hostname(); ref.Kind == artifact.File && (matchHost(last, npmHosts) || matchHost(last, registryHosts) || matchHost(last, []string{"crates.io", "cdn.npmmirror.com"})) {
+		ref = identify(last, at.EscapedPath()) // any other server could make up a name
+	}
 	if found := matchHost(name, g.found()); found || matchHost(name, g.Policy.InspectHosts) {
 		ref = asPython(ref, r.URL.EscapedPath(), r.UserAgent())
 		ref.Private = found && !g.named(name)
@@ -221,8 +308,7 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	if ref.Kind == artifact.File && !runnableName(r.URL.Path) && runnableName(at.Path) {
 		ref.Source = sourceURL(at.Scheme, at.Host, at) // the name decides which rules apply
 	}
-	unnamed := ref.Kind == artifact.File && matchHost(name, registryHosts)
-	rec, spool, err := g.investigate(r.Context(), ref, unnamed, body, resp.ContentLength, resp.Header.Get("Last-Modified"))
+	rec, spool, err := g.investigate(r.Context(), ref, matchHost(name, registryHosts), claimsArchive(r.URL.Path, at.Path, resp.Header), body, resp.ContentLength, resp.Header.Get("Last-Modified"))
 	if err != nil && r.Context().Err() != nil {
 		return // nobody is left to tell
 	}
@@ -268,7 +354,7 @@ func Explain(v policy.Verdict, label, digest string, reasons []string) string {
 
 // investigate spools body, analyses it and records the decision. The returned
 // file is open and positioned anywhere; the caller owns it.
-func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, unnamed bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
+func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry, archive bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
 	start := time.Now()
 	f, err := os.CreateTemp(filepath.Join(g.Ledger.Dir, "quarantine"), "incoming-*")
 	if err != nil {
@@ -289,16 +375,26 @@ func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, unnamed boo
 	case want >= 0 && n != want:
 		return fail(fmt.Errorf("short download: %d of %d bytes", n, want))
 	}
+	named, broken := ref, false
+	if (archive || ref.Kind != artifact.File) && !artifact.IsPackage(f, n) {
+		// Judged as a plain file, and refused, because npm or pip may still find a
+		// package in it. The name is looked up all the same.
+		broken = true
+		ref = artifact.Ref{Kind: artifact.File, Source: ref.Source, Private: ref.Private}
+	}
 	ref.Size, ref.Digest = n, "sha256:"+hex.EncodeToString(h.Sum(nil))
 
 	ev := policy.Evidence{Ref: ref, Skipped: notPerformed}
-	if unnamed {
+	switch {
+	case broken:
+		ev.Failures = append(ev.Failures, "it is named like a package or an archive, but it is not one that can be inspected")
+	case registry && ref.Kind == artifact.File:
 		ev.Failures = append(ev.Failures, "package name and version could not be determined")
 	}
 	if t, err := http.ParseTime(modified); err == nil {
 		ev.AgeHours = max(time.Since(t).Hours(), 0.01)
 	}
-	intelDone := g.lookup(ctx, ref)
+	intelDone := g.lookup(ctx, named)
 	cached := g.static(ctx, &ev, func() *artifact.Contents {
 		return artifact.Open(f, n, path.Base(ref.Source), artifact.DefaultLimits)
 	})
