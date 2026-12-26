@@ -91,7 +91,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 		return
 	}
 	defer func() { resp.Body.Close() }()
-	if then != nil && r.Method == http.MethodGet {
+	if then != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		if resp, err = g.follow(r, out.URL, resp); err != nil {
 			http.Error(w, "landwaiter: "+err.Error(), http.StatusBadGateway)
 			return
@@ -111,18 +111,20 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 // It always returns a response that the caller has to close.
 func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*http.Response, error) {
 	for hops := 0; ; hops++ {
-		switch resp.StatusCode {
-		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-		default:
+		loc := resp.Header.Get("Location")
+		if resp.StatusCode/100 != 3 || loc == "" { // curl follows every 3xx
 			return resp, nil
 		}
-		to, err := from.Parse(resp.Header.Get("Location"))
-		if err != nil || to.Host == "" || to.Scheme != "https" && to.Scheme != "http" {
-			return resp, nil
+		to, err := from.Parse(loc)
+		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
+			return resp, errors.New("cannot tell where the redirect leads")
 		}
 		// After the first step the client no longer knows where it is.
 		how := g.route(strings.TrimSuffix(strings.ToLower(to.Hostname()), "."), "")
 		if hops == 0 && how != tunnel {
+			// The client gets the address as it was understood here. Node, for
+			// one, reads a backslash as a slash and would go to another host.
+			resp.Header.Set("Location", to.String())
 			return resp, nil
 		}
 		if how == refuse || g.Enforced && (to.Scheme != "https" || to.Port() != "" && to.Port() != "443") {
@@ -131,7 +133,7 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if hops == 10 {
 			return resp, errors.New("too many redirects")
 		}
-		next, err := http.NewRequestWithContext(r.Context(), http.MethodGet, to.String(), nil)
+		next, err := http.NewRequestWithContext(r.Context(), r.Method, to.String(), nil)
 		if err != nil {
 			return resp, err
 		}
@@ -143,6 +145,7 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil {
 			return resp, fmt.Errorf("upstream request failed: %w", err)
 		}
+		got.Header.Del("Set-Cookie") // it would count for the first host
 		resp.Body.Close()
 		resp, from = got, to
 	}

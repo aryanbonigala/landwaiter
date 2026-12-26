@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -586,6 +587,60 @@ func TestRedirectToUnknownHost(t *testing.T) {
 	loops = true
 	if code, _, _ := r.get(u, "User-Agent", "npm/11"); code != http.StatusBadGateway {
 		t.Errorf("endless redirect: code %d", code)
+	}
+}
+
+// Clients read odd addresses differently from Go: Node takes a backslash for a
+// slash, and curl follows every 3xx status. None may be led past the inspection.
+func TestRedirectReadTwoWays(t *testing.T) {
+	var status int
+	var location string
+	r := newRig(t, false, func(w http.ResponseWriter, q *http.Request) {
+		if q.Host != "gitlab.com" {
+			w.Header().Set("Set-Cookie", "planted=1")
+			w.Write(good)
+			return
+		}
+		w.Header()["Location"] = []string{location, "https://second.invalid/x.tgz"}
+		w.WriteHeader(status)
+	})
+	const u = "https://gitlab.com/a/b/-/releases/v1/downloads/x.tgz"
+	method := "GET"
+	ask := func(st int, loc string) *http.Response {
+		status, location = st, loc
+		q, _ := http.NewRequest(method, u, nil)
+		q.Header.Set("User-Agent", "npm/11")
+		resp, err := r.client.Transport.RoundTrip(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	for _, loc := range []string{`https://evil.invalid\@github.com/x.tgz`, "https:///evil.invalid/x.tgz", "http:evil.invalid/x.tgz", "ftp://evil.invalid/x.tgz"} {
+		if resp := ask(302, loc); resp.StatusCode != http.StatusBadGateway {
+			t.Errorf("%q: code %d, Location %q", loc, resp.StatusCode, resp.Header["Location"])
+		}
+	}
+	for loc, want := range map[string]string{
+		`/\evil.invalid/x.tgz`:           "https://gitlab.com/%5Cevil.invalid/x.tgz",
+		`\\evil.invalid/x.tgz`:           "https://gitlab.com/a/b/-/releases/v1/downloads/%5C%5Cevil.invalid/x.tgz",
+		"../v2/x.tgz?sig=a%2Fb+c&n=%20d": "https://gitlab.com/a/b/-/releases/v1/v2/x.tgz?sig=a%2Fb+c&n=%20d",
+		"https://github.com/a%2Fb/x.tgz": "https://github.com/a%2Fb/x.tgz",
+	} {
+		if resp := ask(302, loc); resp.StatusCode != 302 || !slices.Equal(resp.Header["Location"], []string{want}) {
+			t.Errorf("%q: code %d, Location %q, want %q", loc, resp.StatusCode, resp.Header["Location"], want)
+		}
+	}
+	for _, st := range []int{300, 303, 305, 306, 399} {
+		if resp := ask(st, "https://other.invalid/x.tgz"); resp.StatusCode != 200 || resp.Header.Get("Set-Cookie") != "" {
+			t.Errorf("status %d: code %d, Location %q, cookie %q", st, resp.StatusCode, resp.Header["Location"], resp.Header.Get("Set-Cookie"))
+		}
+	}
+	// Some tools look up the final address with HEAD and then download from there.
+	method = "HEAD"
+	if resp := ask(302, "https://other.invalid/x.tgz"); resp.StatusCode != 200 {
+		t.Errorf("HEAD: code %d, Location %q", resp.StatusCode, resp.Header["Location"])
 	}
 }
 
