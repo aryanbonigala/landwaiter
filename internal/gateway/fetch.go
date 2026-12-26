@@ -121,7 +121,7 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
 			return resp, errors.New("cannot tell where the redirect leads")
 		}
-		how := g.route(strings.TrimRight(strings.ToLower(to.Hostname()), "."), agent(r))
+		how := g.route(strings.TrimRight(strings.ToLower(to.Hostname()), "."), nextAgent(r, to.Scheme))
 		if how == inspect || hops == 0 && how == refuse {
 			// The client gets the address as it was understood here. Node, for
 			// one, reads a backslash as a slash and would go to another host.

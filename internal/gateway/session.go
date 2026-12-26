@@ -33,13 +33,16 @@ func withSession(ctx context.Context, header string) context.Context {
 
 type agentKey struct{}
 
-// agent is what the client called itself when it opened the tunnel, because that
-// decides whether its next connection is inspected.
-func agent(r *http.Request) string {
-	if s, ok := r.Context().Value(agentKey{}).(string); ok {
-		return s
+// nextAgent is the name under which the client will ask for an address with this
+// scheme. A plain request carries its own name, a tunnel the one in CONNECT, and
+// curl and Python can send different ones. If the client has not opened a tunnel
+// yet, its name there is unknown.
+func nextAgent(r *http.Request, scheme string) string {
+	if scheme == "http" {
+		return r.UserAgent()
 	}
-	return r.UserAgent()
+	s, _ := r.Context().Value(agentKey{}).(string)
+	return s
 }
 
 func session(ctx context.Context) string {

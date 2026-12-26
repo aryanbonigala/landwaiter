@@ -863,6 +863,52 @@ func TestInspectedClientFollowsItself(t *testing.T) {
 	}
 }
 
+// The gateway judges a tunnel by the name in CONNECT and a plain request by its
+// own name, so a change of scheme can change how the next step is treated.
+func TestRedirectToAnotherScheme(t *testing.T) {
+	r := newRig(t, false, serve(nil))
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Host == "evil.invalid" {
+			w.Write(bad)
+			return
+		}
+		to := "http://evil.invalid/x.tgz"
+		if q.URL.Path == "/secure" {
+			to = "https://evil.invalid/x.tgz"
+		}
+		http.Redirect(w, q, to, http.StatusFound)
+	}))
+	defer up.Close()
+	secure := httptest.NewTLSServer(up.Config.Handler)
+	defer secure.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(secure.Certificate())
+	r.g.transport.TLSClientConfig = &tls.Config{RootCAs: pool, ServerName: "example.com"}
+	r.g.transport.DialContext = func(ctx context.Context, n, addr string) (net.Conn, error) {
+		to := up
+		if strings.HasSuffix(addr, ":443") {
+			to = secure
+		}
+		return (&net.Dialer{}).DialContext(ctx, n, to.Listener.Addr().String())
+	}
+	// curl leaves a name given with -H out of CONNECT.
+	if code, _, _ := r.get("https://site.invalid/plain", "User-Agent", "Mozilla/5.0"); code != 403 {
+		t.Errorf("HTTPS to HTTP: code %d", code)
+	}
+	// Python sends no name in CONNECT.
+	r.client.Transport.(*http.Transport).ProxyConnectHeader = http.Header{"User-Agent": {""}}
+	q, _ := http.NewRequest("GET", "http://site.invalid/secure", nil)
+	q.Header.Set("User-Agent", "curl/8")
+	resp, err := r.client.Transport.RoundTrip(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Errorf("HTTP to HTTPS: code %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
 // Once a chain comes back to an inspected host, the client goes there itself, so
 // that the package is looked up under its own name.
 func TestRedirectBackToRegistry(t *testing.T) {
