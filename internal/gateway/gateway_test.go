@@ -657,22 +657,27 @@ func TestRedirectToAnotherKindOfFile(t *testing.T) {
 		w.Header().Set("Content-Type", "text/plain")
 		io.WriteString(w, body)
 	})
-	npmClient(r)
 	const u = "https://gitlab.com/a/b/-/releases/v1/downloads/"
-	for name, to := range map[string]string{
-		"latest":     "https://other.invalid/payload.sh",
-		"notes.txt":  "https://other.invalid/payload.sh?download=1",
-		"payload.sh": "https://other.invalid/blob/123",
-	} {
-		target = to
-		if code, _, h := r.get(u+name, "User-Agent", "curl/8"); code != 403 {
-			t.Errorf("%s -> %s: code %d, %s", name, to, code, verdictOf(h))
+	// curl goes on by itself and npm does not. Neither may lose the first name.
+	for _, client := range []string{"curl/8", "npm/11"} {
+		r.client.Transport.(*http.Transport).CloseIdleConnections()
+		r.client.Transport.(*http.Transport).ProxyConnectHeader = http.Header{"User-Agent": {client}}
+		body = script
+		for name, to := range map[string]string{
+			"latest":     "https://other.invalid/payload.sh",
+			"notes.txt":  "https://other.invalid/payload.sh?download=1",
+			"payload.sh": "https://other.invalid/blob/123",
+		} {
+			target = to
+			if code, _, h := r.get(u+name, "User-Agent", client); code != 403 {
+				t.Errorf("%s: %s -> %s: code %d, %s", client, name, to, code, verdictOf(h))
+			}
 		}
-	}
-	// A page stays a page.
-	body, target = "Install with: "+script, "https://other.invalid/docs/install"
-	if code, b, _ := r.get(u+"latest", "User-Agent", "curl/8"); code != 200 || string(b) != body {
-		t.Errorf("page: code %d", code)
+		// A page stays a page.
+		body, target = "Install with: "+script, "https://other.invalid/docs/install"
+		if code, b, _ := r.get(u+"latest", "User-Agent", client); code != 200 || string(b) != body {
+			t.Errorf("%s: page: code %d", client, code)
+		}
 	}
 }
 

@@ -137,7 +137,11 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
 			return resp, errors.New("cannot tell where the redirect leads")
 		}
-		how := g.next(r, to.Scheme, strings.TrimRight(strings.ToLower(to.Hostname()), "."))
+		host := strings.TrimRight(strings.ToLower(to.Hostname()), ".")
+		how := g.next(r, to.Scheme, host)
+		if how == inspect && g.route(host, "") == tunnel && runnableName(r.URL.Path) && !runnableName(to.Path) {
+			how = tunnel // the next request would no longer show what kind of file it is
+		}
 		if how == inspect || hops == 0 && how == refuse {
 			// The client gets the address as it was understood here. Node, for
 			// one, reads a backslash as a slash and would go to another host.
