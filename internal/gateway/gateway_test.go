@@ -555,6 +555,59 @@ func TestRegistryFromTheUsersSettings(t *testing.T) {
 	}
 }
 
+// A known host can send npm on to a server that would only be tunnelled.
+func TestRedirectToUnknownHost(t *testing.T) {
+	body, loops := bad, false
+	var leaked string
+	r := newRig(t, false, func(w http.ResponseWriter, q *http.Request) {
+		switch {
+		case q.Host == "gitlab.com":
+			http.Redirect(w, q, "https://one.invalid/hop", http.StatusFound)
+		case q.URL.Path == "/hop" || loops:
+			http.Redirect(w, q, "https://two.invalid/x.tgz", http.StatusTemporaryRedirect)
+		default:
+			leaked += q.Header.Get("Authorization") + q.Header.Get("Cookie") + q.Header.Get("Private-Token")
+			w.Write(body)
+		}
+	})
+	r.client.Transport.(*http.Transport).ProxyConnectHeader = http.Header{"User-Agent": {"npm/11"}}
+	const u = "https://gitlab.com/a/b/-/releases/v1/downloads/x.tgz"
+	secrets := []string{"User-Agent", "npm/11", "Authorization", "Bearer synthetic", "Cookie", "a=synthetic", "Private-Token", "synthetic"}
+	if code, b, h := r.get(u, secrets...); code != 403 || bytes.Contains(b, []byte("CANARY")) {
+		t.Errorf("malware behind a redirect: code %d, %s", code, verdictOf(h))
+	}
+	body = good
+	if code, b, _ := r.get(u, secrets...); code != 200 || !bytes.Equal(b, good) {
+		t.Errorf("harmless package behind a redirect: code %d", code)
+	}
+	if leaked != "" {
+		t.Errorf("sent credentials to another host: %q", leaked)
+	}
+	loops = true
+	if code, _, _ := r.get(u, "User-Agent", "npm/11"); code != http.StatusBadGateway {
+		t.Errorf("endless redirect: code %d", code)
+	}
+}
+
+func TestRedirectStaysInsideEnforcedEgress(t *testing.T) {
+	reached := false
+	r := newRig(t, true, func(w http.ResponseWriter, q *http.Request) {
+		switch q.Host {
+		case "gitlab.com":
+			http.Redirect(w, q, "https://allowed.invalid/hop", http.StatusFound)
+		case "allowed.invalid":
+			http.Redirect(w, q, "https://outside.invalid/x.tgz", http.StatusFound)
+		default:
+			reached = true
+			w.Write(good)
+		}
+	})
+	r.g.Policy.EgressAllow = []string{"allowed.invalid"}
+	if code, _, _ := r.get("https://gitlab.com/a/b/-/releases/v1/downloads/x.tgz"); code == 200 || reached {
+		t.Errorf("code %d, reached a host outside the policy: %v", code, reached)
+	}
+}
+
 // npm asks for a tunnel even if the registry uses plain HTTP.
 func TestPlainHTTPInsideATunnel(t *testing.T) {
 	r := newRig(t, false, serve(nil))

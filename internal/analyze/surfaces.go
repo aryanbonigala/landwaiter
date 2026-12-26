@@ -54,12 +54,13 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 		Scripts      map[string]any `json:"scripts"`
 		Dependencies map[string]any `json:"dependencies"`
 		Optional     map[string]any `json:"optionalDependencies"`
+		Peer         map[string]any `json:"peerDependencies"`
 	}
 	if json.Unmarshal(e.Data, &man) != nil {
 		a.c.Gaps = append(a.c.Gaps, artifact.Problem{Code: "unparsed-manifest", Path: p, Detail: "package.json is not valid JSON"})
 		return
 	}
-	for _, deps := range []map[string]any{man.Dependencies, man.Optional} {
+	for _, deps := range []map[string]any{man.Dependencies, man.Optional, man.Peer} {
 		for _, name := range slices.Sorted(maps.Keys(deps)) {
 			// npm gets these from any server, past the registry and its checks.
 			if u, _ := deps[name].(string); foreign(u) {
@@ -114,7 +115,7 @@ var forges = []string{"github.com", "githubusercontent.com", "gitlab.com", "bitb
 func foreign(dep string) bool {
 	dep = strings.ToLower(strings.TrimSpace(dep))
 	addr, git := strings.CutPrefix(dep, "git+")
-	if !strings.HasPrefix(addr, "http:") && !strings.HasPrefix(addr, "https:") {
+	if !strings.HasPrefix(addr, "http:") && !strings.HasPrefix(addr, "https:") && !strings.HasPrefix(addr, "git:") {
 		return false
 	}
 	p, err := url.Parse(addr)
