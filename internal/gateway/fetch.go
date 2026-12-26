@@ -371,19 +371,26 @@ func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry bo
 	case want >= 0 && n != want:
 		return fail(fmt.Errorf("short download: %d of %d bytes", n, want))
 	}
-	if !artifact.IsPackage(f, n) { // whatever its address says
+	named, broken := ref, false
+	if ref.Kind != artifact.File && !artifact.IsPackage(f, n) {
+		// Judged as a plain file, and refused, because npm or pip may still find a
+		// package in it. The name is looked up all the same.
+		broken = true
 		ref = artifact.Ref{Kind: artifact.File, Source: ref.Source, Private: ref.Private}
 	}
 	ref.Size, ref.Digest = n, "sha256:"+hex.EncodeToString(h.Sum(nil))
 
 	ev := policy.Evidence{Ref: ref, Skipped: notPerformed}
-	if registry && ref.Kind == artifact.File {
+	switch {
+	case broken:
+		ev.Failures = append(ev.Failures, "its address names a package, but the file is not one that can be inspected")
+	case registry && ref.Kind == artifact.File:
 		ev.Failures = append(ev.Failures, "package name and version could not be determined")
 	}
 	if t, err := http.ParseTime(modified); err == nil {
 		ev.AgeHours = max(time.Since(t).Hours(), 0.01)
 	}
-	intelDone := g.lookup(ctx, ref)
+	intelDone := g.lookup(ctx, named)
 	cached := g.static(ctx, &ev, func() *artifact.Contents {
 		return artifact.Open(f, n, path.Base(ref.Source), artifact.DefaultLimits)
 	})

@@ -942,6 +942,51 @@ func TestRedirectKeepsWhatIsKnown(t *testing.T) {
 	}
 }
 
+// npm skips an empty block before the first file, and pip accepts bytes before a
+// zip. Such a file is still installed, so it must not pass as something harmless.
+func TestPackageThatDoesNotLookLikeOne(t *testing.T) {
+	var body []byte
+	r := newRig(t, false, func(w http.ResponseWriter, _ *http.Request) { w.Write(body) })
+	r.g.Policy.InspectHosts = []string{"mirror.example"}
+	r.osv.Store(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		b, _ := io.ReadAll(q.Body)
+		if bytes.Contains(b, []byte("known-bad")) {
+			io.WriteString(w, `{"vulns":[{"id":"MAL-2026-1"}]}`)
+			return
+		}
+		io.WriteString(w, "{}")
+	}))
+	zr, err := gzip.NewReader(bytes.NewReader(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tarball, _ := io.ReadAll(zr)
+	var padded bytes.Buffer
+	zw := gzip.NewWriter(&padded)
+	zw.Write(make([]byte, 512))
+	zw.Write(tarball)
+	zw.Close()
+	for _, c := range []struct {
+		body          []byte
+		path, verdict string
+	}{
+		{padded.Bytes(), "/known-bad/-/known-bad-1.0.0.tgz", "BLOCKED"},
+		{padded.Bytes(), "/unknown/-/unknown-1.0.0.tgz", "ANALYSIS_FAILED"},
+		{[]byte("XPK\x03\x04" + strings.Repeat("\x00", 600)), "/known_bad-1.0.0-py3-none-any.whl", "BLOCKED"},
+		{[]byte("XPK\x03\x04" + strings.Repeat("\x00", 600)), "/unknown-1.0.0-py3-none-any.whl", "ANALYSIS_FAILED"},
+		{good, "/unknown/-/unknown-1.0.0.tgz", ""},
+	} {
+		body = c.body
+		want := 403
+		if c.verdict == "" {
+			want = 200
+		}
+		if code, _, h := r.get("https://mirror.example"+c.path, "User-Agent", "npm/11"); code != want || verdictOf(h) != c.verdict {
+			t.Errorf("%s: code %d %s, want %s", c.path, code, verdictOf(h), c.verdict)
+		}
+	}
+}
+
 // The gateway judges a tunnel by the name in CONNECT and a plain request by its
 // own name, so a change of scheme can change how the next step is treated.
 func TestRedirectToAnotherScheme(t *testing.T) {

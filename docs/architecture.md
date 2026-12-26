@@ -70,6 +70,8 @@ Hosts that are not known for downloads are tunnelled without decryption, except 
 
 A download can start at an inspected host and be redirected to one that is not known for downloads. For `GET` and `HEAD` the gateway follows such a redirect itself and inspects what comes back, judged by both the first and the last address. It does this for `curl` and `wget` too, so they see the final reply and not the redirect. While the way stays on the site that was asked, the gateway sends the client's headers and the site's cookies along. After that it sends only `User-Agent` and `Accept`, so a download that needs a login at a second site fails. `git` gets the redirect itself, because it has to know the new address. In enforced mode every step has to be allowed by the policy. Other redirects go back to the client with the address written out plainly, because programs disagree on how to read odd ones. An address that cannot be read clearly is refused.
 
+If an address names an npm or Python package, the file has to be a zip or tar archive. Anything else there is refused.
+
 Many programs accept the body of an error reply as if it were the file. The gateway passes on an ordinary error message, but leaves out a body that it would otherwise have to inspect. Replies of a git server are passed on without inspection, because the objects a git client asks for were inspected before. They have to look like such a reply, come from the host that was asked, and not go to `curl` or `wget`.
 
 ## Trusted computing base

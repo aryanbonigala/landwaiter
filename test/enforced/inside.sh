@@ -12,7 +12,18 @@ ok "npm install through the gateway" npm install --no-fund --no-audit is-odd
 ok "npm audit works" npm audit
 ok "pip install through the gateway" pip install --quiet --target /tmp/py six
 ok "shallow git clone through the gateway" git clone -q --depth 1 https://github.com/expressjs/cors /tmp/cors
-ok "curl an installer through the gateway" curl -sSf -o /tmp/nvm.sh https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh
+# GitHub sometimes answers its own CI machines with 503. The gateway never does, so
+# only that is tried again.
+installer() {
+	for wait in 5 15 0; do
+		curl -sSf -o /tmp/nvm.sh https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh 2>/tmp/e && return
+		grep -q 'error: 503' /tmp/e || break
+		sleep $wait
+	done
+	cat /tmp/e
+	return 1
+}
+ok "curl an installer through the gateway" installer
 no "installer from a host outside the policy" curl -sf -m 8 -o /tmp/rustup.sh https://sh.rustup.rs
 
 # Uninspected content does not arrive.
