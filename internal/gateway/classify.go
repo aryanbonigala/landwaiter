@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"mime"
+	"net/http"
 	"net/url"
 	"path"
 	"regexp"
@@ -81,6 +83,7 @@ func sourceURL(scheme, host string, u *url.URL) string {
 
 var (
 	reRunnableExt = regexp.MustCompile(`(?i)\.(?:sh|bash|zsh|fish|ps1|psm1|bat|cmd|py|pyz|rb|pl|php|lua|m?js|cjs|ts|tgz|gz|bz2|xz|zst|zip|tar|7z|rar|whl|egg|crate|gem|jar|war|exe|msi|dll|so|dylib|dmg|pkg|deb|rpm|apk|appimage|vsix|crx|xpi|mdc|skill|mcpb|bin|run|node|wasm|ipynb|pkl|pt|pth|ckpt)$`)
+	reArchiveExt  = regexp.MustCompile(`(?i)\.(?:tgz|tar\.gz|tbz2?|tar\.bz2|tar|zip|whl|crate)$`)
 	reAgentFile   = regexp.MustCompile(`(?i)/(?:SKILL|CLAUDE|AGENTS|GEMINI)\.md$`)
 	reShebang     = regexp.MustCompile(`^(?:\xef\xbb\xbf)?#!`)
 	rawHosts      = []string{"raw.githubusercontent.com", "gist.githubusercontent.com", "codeload.github.com",
@@ -90,6 +93,13 @@ var (
 // runnableName reports whether a path names something that is run or obeyed.
 func runnableName(p string) bool {
 	return reRunnableExt.MatchString(p) || reAgentFile.MatchString(p)
+}
+
+// claimsArchive reports whether the first or the last address, or the name that
+// the server suggests, is that of an archive that can be inspected.
+func claimsArchive(first, last string, h http.Header) bool {
+	_, p, _ := mime.ParseMediaType(h.Get("Content-Disposition"))
+	return reArchiveExt.MatchString(first) || reArchiveExt.MatchString(last) || reArchiveExt.MatchString(p["filename"])
 }
 
 // isArtifact decides whether a successful response must be inspected.

@@ -278,8 +278,12 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	inspect := !stream && (isArtifact(name, r.URL.Path, ct, head) || isArtifact(at.Hostname(), at.Path, ct, head))
 	// A JSON object is metadata, whatever type the registry claims.
 	if isNpmMetadata(name, r) && (!inspect || bytes.HasPrefix(bytes.TrimSpace(head), []byte("{"))) {
-		g.npmMetadata(w, r, name, resp, body)
-		return
+		b, err := io.ReadAll(io.LimitReader(body, maxMetadata+1))
+		if !inspect || err != nil || json.Valid(b) {
+			g.npmMetadata(w, r, name, resp, b, err)
+			return
+		}
+		body = bufio.NewReader(io.MultiReader(bytes.NewReader(b), body)) // a file that only starts like JSON
 	}
 	if !inspect {
 		copyHeader(w, resp)
@@ -304,7 +308,7 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	if ref.Kind == artifact.File && !runnableName(r.URL.Path) && runnableName(at.Path) {
 		ref.Source = sourceURL(at.Scheme, at.Host, at) // the name decides which rules apply
 	}
-	rec, spool, err := g.investigate(r.Context(), ref, matchHost(name, registryHosts), body, resp.ContentLength, resp.Header.Get("Last-Modified"))
+	rec, spool, err := g.investigate(r.Context(), ref, matchHost(name, registryHosts), claimsArchive(r.URL.Path, at.Path, resp.Header), body, resp.ContentLength, resp.Header.Get("Last-Modified"))
 	if err != nil && r.Context().Err() != nil {
 		return // nobody is left to tell
 	}
@@ -350,7 +354,7 @@ func Explain(v policy.Verdict, label, digest string, reasons []string) string {
 
 // investigate spools body, analyses it and records the decision. The returned
 // file is open and positioned anywhere; the caller owns it.
-func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
+func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry, archive bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
 	start := time.Now()
 	f, err := os.CreateTemp(filepath.Join(g.Ledger.Dir, "quarantine"), "incoming-*")
 	if err != nil {
@@ -372,7 +376,7 @@ func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry bo
 		return fail(fmt.Errorf("short download: %d of %d bytes", n, want))
 	}
 	named, broken := ref, false
-	if ref.Kind != artifact.File && !artifact.IsPackage(f, n) {
+	if (archive || ref.Kind != artifact.File) && !artifact.IsPackage(f, n) {
 		// Judged as a plain file, and refused, because npm or pip may still find a
 		// package in it. The name is looked up all the same.
 		broken = true
@@ -383,7 +387,7 @@ func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry bo
 	ev := policy.Evidence{Ref: ref, Skipped: notPerformed}
 	switch {
 	case broken:
-		ev.Failures = append(ev.Failures, "its address names a package, but the file is not one that can be inspected")
+		ev.Failures = append(ev.Failures, "it is named like a package or an archive, but it is not one that can be inspected")
 	case registry && ref.Kind == artifact.File:
 		ev.Failures = append(ev.Failures, "package name and version could not be determined")
 	}
