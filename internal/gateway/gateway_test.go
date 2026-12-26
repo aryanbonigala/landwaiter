@@ -873,7 +873,7 @@ func TestRedirectToAnotherScheme(t *testing.T) {
 			return
 		}
 		to := "http://evil.invalid/x.tgz"
-		if q.URL.Path == "/secure" {
+		if strings.HasPrefix(q.URL.Path, "/secure") {
 			to = "https://evil.invalid/x.tgz"
 		}
 		http.Redirect(w, q, to, http.StatusFound)
@@ -906,6 +906,26 @@ func TestRedirectToAnotherScheme(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 403 {
 		t.Errorf("HTTP to HTTPS: code %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	// Git has to see the redirect, because it sends its next request to the new address.
+	q, _ = http.NewRequest("GET", "http://site.invalid/secure/info/refs?service=git-upload-pack", nil)
+	q.Header.Set("User-Agent", "git/2.50")
+	if resp, err = r.client.Transport.RoundTrip(q); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 302 {
+		t.Errorf("git from HTTP to HTTPS: code %d", resp.StatusCode)
+	}
+	// Some clients open a tunnel for plain HTTP too, so both names have to count.
+	q, _ = http.NewRequest("GET", "https://gitlab.com/plain", nil)
+	q.Header.Set("User-Agent", "curl/8")
+	if resp, err = r.client.Transport.RoundTrip(q); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Errorf("borrowed name, HTTPS to HTTP: code %d", resp.StatusCode)
 	}
 }
 

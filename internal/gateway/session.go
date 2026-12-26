@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/base64"
-	"net/http"
 	"regexp"
 	"strings"
 )
@@ -32,18 +31,6 @@ func withSession(ctx context.Context, header string) context.Context {
 }
 
 type agentKey struct{}
-
-// nextAgent is the name under which the client will ask for an address with this
-// scheme. A plain request carries its own name, a tunnel the one in CONNECT, and
-// curl and Python can send different ones. If the client has not opened a tunnel
-// yet, its name there is unknown.
-func nextAgent(r *http.Request, scheme string) string {
-	if scheme == "http" {
-		return r.UserAgent()
-	}
-	s, _ := r.Context().Value(agentKey{}).(string)
-	return s
-}
 
 func session(ctx context.Context) string {
 	s, _ := ctx.Value(sessionKey{}).(string)

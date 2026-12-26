@@ -81,6 +81,7 @@ check pipx pypi:pycowsay@0.0.0.2 'pipx install pycowsay==0.0.0.2'
 check poetry pypi:idna@3.7 'poetry config virtualenvs.in-project true && poetry add idna==3.7'
 check cargo crates.io:itoa@1.0.11 'cargo add itoa@=1.0.11 && cargo fetch'
 check git github.com/github/gitignore 'git clone --depth 1 https://github.com/github/gitignore x'
+check "git over http" git.zx2c4.com/wireguard-tools 'git clone --depth 1 http://git.zx2c4.com/wireguard-tools x'
 check curl raw.githubusercontent.com 'curl -fsSLO https://raw.githubusercontent.com/github/gitignore/main/Go.gitignore'
 check wget raw.githubusercontent.com 'wget -nv https://raw.githubusercontent.com/github/gitignore/main/Go.gitignore'
 exit $fail

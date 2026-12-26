@@ -106,6 +106,22 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, scheme, host s
 	flushCopy(w, resp.Body)
 }
 
+// next decides what would happen if the client itself went on to host. A tunnel is
+// judged by the name in CONNECT and a plain request by its own, and curl and
+// Python can send different ones.
+func (g *Gateway) next(r *http.Request, scheme, host string) mode {
+	connect, tunnelled := r.Context().Value(agentKey{}).(string)
+	switch {
+	case !tunnelled && (scheme == "http" || isGitService(r) && strings.HasPrefix(r.UserAgent(), "git/")):
+		// Git goes by the same name everywhere. It has to see the redirect, because
+		// it sends its next request to the new address.
+		return g.route(host, r.UserAgent())
+	case scheme == "http" && g.route(host, r.UserAgent()) != inspect:
+		return g.route(host, r.UserAgent())
+	}
+	return g.route(host, connect) // some clients open a tunnel for plain HTTP too
+}
+
 // follow fetches what lies behind a redirect to a host that the gateway would
 // only tunnel. The client would otherwise go there itself, past the inspection.
 // As soon as the way leads to an inspected host, the client continues by itself,
@@ -121,7 +137,7 @@ func (g *Gateway) follow(r *http.Request, from *url.URL, resp *http.Response) (*
 		if err != nil || to.Hostname() == "" || to.Scheme != "https" && to.Scheme != "http" {
 			return resp, errors.New("cannot tell where the redirect leads")
 		}
-		how := g.route(strings.TrimRight(strings.ToLower(to.Hostname()), "."), nextAgent(r, to.Scheme))
+		how := g.next(r, to.Scheme, strings.TrimRight(strings.ToLower(to.Hostname()), "."))
 		if how == inspect || hops == 0 && how == refuse {
 			// The client gets the address as it was understood here. Node, for
 			// one, reads a backslash as a slash and would go to another host.
