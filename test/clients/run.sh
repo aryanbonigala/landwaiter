@@ -7,7 +7,7 @@
 set -u
 lw=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 need=${2:-}
-export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_DEFAULT_TO_LATEST=0
 unset WGETRC PIPX_HOME PIPX_BIN_DIR CARGO_HOME
 export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 # a keychain helper would wait for an answer
 tmp=$(cd "$(mktemp -d)" && pwd -P)
