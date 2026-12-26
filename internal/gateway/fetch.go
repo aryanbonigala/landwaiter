@@ -300,15 +300,11 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 		ref = asPython(ref, r.URL.EscapedPath(), r.UserAgent())
 		ref.Private = found && !g.named(name)
 	}
-	if !artifact.Sniff(head).CanBePackage() {
-		ref = artifact.Ref{Kind: artifact.File, Private: ref.Private} // whatever its name says
-	}
 	ref.Source = sourceURL(scheme, host, r.URL)
 	if ref.Kind == artifact.File && !runnableName(r.URL.Path) && runnableName(at.Path) {
 		ref.Source = sourceURL(at.Scheme, at.Host, at) // the name decides which rules apply
 	}
-	unnamed := ref.Kind == artifact.File && matchHost(name, registryHosts)
-	rec, spool, err := g.investigate(r.Context(), ref, unnamed, body, resp.ContentLength, resp.Header.Get("Last-Modified"))
+	rec, spool, err := g.investigate(r.Context(), ref, matchHost(name, registryHosts), body, resp.ContentLength, resp.Header.Get("Last-Modified"))
 	if err != nil && r.Context().Err() != nil {
 		return // nobody is left to tell
 	}
@@ -354,7 +350,7 @@ func Explain(v policy.Verdict, label, digest string, reasons []string) string {
 
 // investigate spools body, analyses it and records the decision. The returned
 // file is open and positioned anywhere; the caller owns it.
-func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, unnamed bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
+func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
 	start := time.Now()
 	f, err := os.CreateTemp(filepath.Join(g.Ledger.Dir, "quarantine"), "incoming-*")
 	if err != nil {
@@ -375,10 +371,13 @@ func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, unnamed boo
 	case want >= 0 && n != want:
 		return fail(fmt.Errorf("short download: %d of %d bytes", n, want))
 	}
+	if !artifact.IsPackage(f, n) { // whatever its address says
+		ref = artifact.Ref{Kind: artifact.File, Source: ref.Source, Private: ref.Private}
+	}
 	ref.Size, ref.Digest = n, "sha256:"+hex.EncodeToString(h.Sum(nil))
 
 	ev := policy.Evidence{Ref: ref, Skipped: notPerformed}
-	if unnamed {
+	if registry && ref.Kind == artifact.File {
 		ev.Failures = append(ev.Failures, "package name and version could not be determined")
 	}
 	if t, err := http.ParseTime(modified); err == nil {
