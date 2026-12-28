@@ -126,11 +126,11 @@ A quiet run never approves anything. You can also have this done [automatically]
 
 ## How well it works
 
-Measured in December 2026 with samples that were not used to write the rules. The malware rows are first measurements, made with rule sets shortly before v0.1.5. v0.1.8 stops as many of the same samples or more.
+Measured in December 2026 with samples that were not used to write the rules. The malware rows are first measurements, made with rule sets shortly before v0.1.5. v0.1.9 stops as many of the same samples or more.
 
 | | Result | 95% interval |
 |---|---|---|
-| Popular packages stopped by mistake (v0.1.6, the same four in v0.1.8) | 4 of 788 (0.5%) | 0.2–1.3% |
+| Popular packages stopped by mistake (v0.1.6) | 4 of 788 (0.5%) | 0.2–1.3% |
 | Known-malicious npm packages stopped **by the static rules alone** | 233 of 300 (78%) | 73–82% |
 | Hijacked releases of real npm packages stopped **by the static rules alone** | 75 of 82 (91%) | 83–96% |
 | Known-malicious PyPI packages stopped **by the static rules alone** | 226 of 250 (90%) | 86–93% |
@@ -144,7 +144,7 @@ The samples are known malware that I had not opened, and the malware feed was sw
 ## What it does not do
 
 - It does not watch behaviour unless you use `landwaiter observe` or turn on automatic runs. Malware that hides well enough passes.
-- It does not analyse compiled programs. A directly downloaded binary needs your review. Binaries inside packages are counted in the report, not inspected.
+- It does not analyse compiled programs. A directly downloaded binary needs your review. Binaries inside packages are counted in the report, not inspected. Files of up to 4 MB that are not text are read if the command of an install script, `main` or `bin` names them, because they could be scripts in disguise. Two exceptions: what starts like a native program is only read if an install script names it, and at most 64 MB of such files are kept for one package. An install script is not followed everywhere it leads: see [what is followed](docs/architecture.md#what-is-followed).
 - It does not verify signatures or provenance, or detect typosquatting.
 - In managed mode it does not see: web pages the agent reads with its own fetch tool, MCP servers' own traffic, git over SSH, Homebrew, Docker images, and Go programs on macOS (including `go get` and `gh`).
 - It does not inspect a repository's older commits.

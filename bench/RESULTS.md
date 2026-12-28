@@ -4,6 +4,8 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 26 December 2026
 
+**v0.1.9** (rule set `2026.12.26-2`) refuses archives that tools can read in different ways and inspects install scripts that looked like another kind of file. The rules for code are those of v0.1.7. It stops the same 667 of 771 malware samples as v0.1.7, so none of them used such an archive. Of 1,186 packages drawn at random from the 8,000 most popular, 2 were stopped (`@scarf/scarf` and `pipedream`), both by rules that already existed. I had corrected the new archive checks with about half of these packages, so this is not an independent measurement. The results of `stacks.sh` and `hard_benign.sh` did not change.
+
 **v0.1.8** corrects how the gateway handles replies and has the rules of v0.1.7, so I did not scan the samples again. I ran `stacks.sh` and `hard_benign.sh` again, with the same result.
 
 **v0.1.7** (rule set `2026.12.26-1`) closes a gap in how downloads are followed, and changes the rules only a little. I ran the measurements for v0.1.6 below again: it stops the same 667 of 771 malware samples, the same 4 popular packages and the same 3 items of `hard_benign.sh`, and all 21 stacks install. These are the same samples as before, so this shows that nothing got worse, not how well it does against something new.

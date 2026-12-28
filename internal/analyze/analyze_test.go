@@ -1,6 +1,8 @@
 package analyze
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -13,13 +15,67 @@ import (
 
 func run(t *testing.T, kind artifact.Kind, files map[string]string) Result {
 	t.Helper()
-	c := artifact.NewCollector(artifact.DefaultLimits)
-	for p, s := range files {
-		if err := c.Add(p, false, "", int64(len(s)), strings.NewReader(s)); err != nil {
-			t.Fatal(err)
+	collect := func(links, first map[string]string) *artifact.Contents {
+		c := artifact.NewCollector(artifact.DefaultLimits)
+		for _, p := range slices.Backward(slices.Sorted(maps.Keys(first))) { // package.json before the rest
+			if err := c.Add(p, false, "", int64(len(first[p])), strings.NewReader(first[p])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for p, s := range files {
+			if err := c.Add(p, false, "", int64(len(s)), strings.NewReader(s)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for p, to := range links {
+			if err := c.Add(p, false, to, 0, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return c.Contents()
+	}
+	ref := artifact.Ref{Kind: kind, Source: "https://example.invalid/x"}
+	r := Run(ref, collect(nil, nil))
+	// A link must never make a verdict milder, whatever it is called.
+	if kind != artifact.File { // there any second file makes a difference
+		for name := range map[string]bool{"CLAUDE.md": true, "README": true, "x.txt": true, "z.sh": true, ".cursorrules": true, "docs/x.js": true, "tests/x.py": true, "0": true} {
+			links := map[string]string{}
+			for p := range files {
+				dir := ""
+				if kind != artifact.Git {
+					dir = strings.Split(p, "/")[0] + "/"
+				}
+				links[fmt.Sprintf("%sln%d/%s", dir, len(links), name)] = strings.Repeat("../", strings.Count(dir+"ln/"+name, "/")) + p
+			}
+			if l := Run(ref, collect(links, nil)); min(worst(l), High) < min(worst(r), High) {
+				t.Errorf("links called %s: %v, without them %v", name, rulesOf(l), rulesOf(r))
+			}
 		}
 	}
-	return Run(artifact.Ref{Kind: kind, Source: "https://example.invalid/x"}, c.Contents())
+	// Neither must a file that has nothing to do with it, or a long way to a file.
+	dir := ""
+	if kind != artifact.Git && kind != artifact.File {
+		for p := range files {
+			dir = strings.Split(p, "/")[0] + "/"
+		}
+	}
+	more := map[string]map[string]string{"an archive": {dir + "data.tar.xz": "\xfd7zXZ\x00" + strings.Repeat("\x01", 600)}}
+	if _, ok := files[dir+"package.json"]; !ok && kind != artifact.File {
+		way := map[string]string{dir + "package.json": `{"scripts":{"postinstall":"node a0"}}`}
+		for i := range 4 {
+			way[fmt.Sprintf("%sa%d.js", dir, i)] = fmt.Sprintf("require('./a%d')", i+1)
+		}
+		for p := range files {
+			way[dir+"a4.js"] += "require('./" + strings.TrimPrefix(p, dir) + "')\n"
+		}
+		more["a long way"] = way
+	}
+	for name, first := range more {
+		if l := Run(ref, collect(nil, first)); min(worst(l), High) < min(worst(r), High) {
+			t.Errorf("with %s: %v, without it %v", name, rulesOf(l), rulesOf(r))
+		}
+	}
+	return r
 }
 
 func worst(r Result) Severity {

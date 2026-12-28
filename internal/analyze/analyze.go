@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,23 +42,86 @@ type analysis struct {
 	res     Result
 	files   map[string]*artifact.Entry
 	install map[string]string // path -> why it runs automatically
+
+	inspected []string          // hosts that the user listed
+	simple    bool              // see first
+	base      map[string]string // install, as first found it
+	dist      map[string]int    // how many imports away from a command a file was found
+	last      []func()          // to be read after everything else
+	lenient   bool              // do not report files that are too large
+	partial   map[string]bool   // files reported by unread
+	deep      map[string]bool   // files that an installation reaches after many imports
+	later     []string          // to be followed as such
+
+	// Files that links with another name lead to, and that are more than a document.
+	used, agentDocs map[string]bool
+
+	unlike map[string][]*artifact.Entry // files that do not look like text, by name
+	work   int                          // spent on following what installation runs
 }
 
-// Run inspects an opened artifact.
-func Run(ref artifact.Ref, c *artifact.Contents) Result {
-	a := &analysis{ref: ref, c: c, files: map[string]*artifact.Entry{}, install: map[string]string{}}
+// Run inspects an opened artifact. inspected are hosts that the user listed, whose
+// downloads are inspected as well.
+func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
+	a := &analysis{ref: ref, c: c, inspected: inspected, dist: map[string]int{}, partial: map[string]bool{}, deep: map[string]bool{}, used: map[string]bool{}, agentDocs: map[string]bool{}, files: map[string]*artifact.Entry{}, install: map[string]string{}}
 	for i := range c.Entries {
-		a.files[c.Entries[i].Path] = &c.Entries[i]
+		e := &c.Entries[i]
+		if old := a.files[e.Path]; e.Link == "" || old == nil || old.Link != "" { // npm leaves out links
+			a.files[e.Path] = e
+		}
 	}
+	a.first()
+	a.links()
 	a.structure()
 	a.surfaces()
 	a.scanAll()
+	a.res.Findings = unrepeated(a.res.Findings)
 	a.res.RunsOnInstall = len(a.install) > 0
 	a.res.Coverage.Files, a.res.Coverage.Inspected = c.Files, c.Inspected
 	for _, g := range c.Gaps {
 		a.res.Coverage.Gaps = append(a.res.Coverage.Gaps, g.Code+": "+Clean(g.Path, 120))
 	}
 	return a.res
+}
+
+// links makes the names of links stand for the files that they lead to. Such a
+// file is analysed once, as the worst that one of its names makes of it.
+func (a *analysis) links() {
+	for i := range a.c.Entries {
+		e := &a.c.Entries[i]
+		f := a.files[e.Target]
+		if e.Target == "" || f == nil || f.Link != "" {
+			continue
+		}
+		if a.files[e.Path].Link != "" {
+			a.files[e.Path] = f
+		}
+		if reCode.MatchString(e.Path) && f.Data != nil {
+			f.AsText()
+		}
+		if reAgentDoc.MatchString(e.Path) {
+			a.agentDocs[f.Path] = true
+		} else if code := reCode.MatchString(e.Path) || bytes.HasPrefix(f.Data, []byte("#!")); code && a.contextOf(e.Path) != ctxInert {
+			a.used[f.Path] = true
+		}
+	}
+}
+
+// unrepeated drops findings that are there twice.
+func unrepeated(l []Finding) (out []Finding) {
+	type key struct {
+		rule, path, excerpt string
+		sev                 Severity
+		line                int
+	}
+	seen := map[key]bool{}
+	for _, f := range l {
+		if k := (key{f.Rule, f.Path, f.Excerpt, f.Severity, f.Line}); !seen[k] {
+			seen[k] = true
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // scanAll analyses files in parallel. Results keep the artifact's file order so
@@ -85,14 +149,14 @@ func (a *analysis) scanAll() {
 					late.Store(true)
 					return
 				}
-				one := &analysis{ref: a.ref, c: a.c, files: a.files, install: a.install}
+				one := a.part()
 				one.file(&a.c.Entries[i])
 				parts[i] = one.res
 			}
 		})
 	}
 	wg.Wait()
-	a.res.Incomplete = late.Load()
+	a.res.Incomplete = a.res.Incomplete || late.Load()
 	for _, p := range parts {
 		a.res.Findings = append(a.res.Findings, p.Findings...)
 		a.res.Coverage.Binaries += p.Coverage.Binaries
@@ -120,7 +184,7 @@ func (a *analysis) structure() {
 			// managers refuse or skip them. Neither writes through the link.
 			sev = Medium
 		}
-		if strings.Contains(p.Path, "!/") {
+		if p.Nested {
 			// Installers and git leave nested archives closed.
 			sev = Medium
 		}
@@ -130,6 +194,8 @@ func (a *analysis) structure() {
 }
 
 var (
+	// The name of a link says that its file is code. README and .clinerules do not.
+	reCode   = regexp.MustCompile(`(?i)\.(?:[cm]?[jt]sx?|pyw?|pth|(?:ba|z|fi)?sh|psm?1|bat|cmd|rb|pl|php|lua)$|(?:^|/)build\.rs$`)
 	reInert  = regexp.MustCompile(`(?i)(?:^|/)(?:tests?|__tests__|spec|specs|e2e|fixtures?|testdata|examples?|docs?|benchmarks?|bench|samples?)/|(?:_test|\.test|\.spec)\.\w+$|(?:^|/)test_[^/]+\.py$`)
 	reDocExt = regexp.MustCompile(`(?i)\.(?:md|mdx|rst|txt|html?|css|svg|csv|po|map|lock|ya?ml|xml|json|jsonl|d\.[mc]?ts)$`)
 	// Files that agents load as instructions without being asked.
@@ -141,6 +207,17 @@ func (a *analysis) contextOf(p string) context {
 	if _, ok := a.install[p]; ok {
 		return ctxInstall
 	}
+	if a.used[p] {
+		return ctxImport
+	}
+	if a.inert(p) {
+		return ctxInert
+	}
+	return ctxImport
+}
+
+// inert reports whether a file is only a document, a test or an example by its name.
+func (a *analysis) inert(p string) bool {
 	rel := p
 	if a.ref.Kind == artifact.NPM || a.ref.Kind == artifact.PyPI || a.ref.Kind == artifact.Crate {
 		// Drop the wrapper directory ("package/", "name-1.0/").
@@ -148,10 +225,7 @@ func (a *analysis) contextOf(p string) context {
 			rel = r
 		}
 	}
-	if reDocExt.MatchString(rel) || reInert.MatchString(rel) {
-		return ctxInert
-	}
-	return ctxImport
+	return reDocExt.MatchString(rel) || reInert.MatchString(rel)
 }
 
 func (a *analysis) file(e *artifact.Entry) {
@@ -164,9 +238,30 @@ func (a *analysis) file(e *artifact.Entry) {
 	if e.Data == nil {
 		return
 	}
+	from := len(a.res.Findings)
+	for i, t := range e.Texts() {
+		one := a.part()
+		as := *e
+		as.Data = t
+		one.text(&as)
+		for _, f := range one.res.Findings {
+			if i == 0 || !slices.ContainsFunc(a.res.Findings[from:], func(o Finding) bool { return o.Path == f.Path && o.Rule == f.Rule && o.Severity >= f.Severity }) {
+				a.res.Findings = append(a.res.Findings, f)
+			}
+		}
+	}
+}
+
+// part returns an analysis for one file, with findings of its own.
+func (a *analysis) part() *analysis {
+	return &analysis{ref: a.ref, c: a.c, simple: a.simple, base: a.base, files: a.files, install: a.install, deep: a.deep, used: a.used, agentDocs: a.agentDocs}
+}
+
+// text applies the rules to one way of reading a file.
+func (a *analysis) text(e *artifact.Entry) {
 	a.hiddenText(e)
 	ctx := a.contextOf(e.Path)
-	if reAgentDoc.MatchString(e.Path) {
+	if a.agentDocs[e.Path] || reAgentDoc.MatchString(e.Path) {
 		a.instructions(e, true)
 	} else if reDoc.MatchString(e.Path) {
 		a.instructions(e, false)
@@ -176,7 +271,11 @@ func (a *analysis) file(e *artifact.Entry) {
 	}
 	caps, hits := scan(e.Data)
 	for _, r := range rules {
-		if r.when != 0 && !(ctx == ctxInstall && r.when&onInstall != 0 || ctx == ctxImport && r.when&onImport != 0) {
+		deep := a.deep[e.Path]
+		// What only the closer look found to run is judged as before as well.
+		_, before := a.base[e.Path]
+		imported := (ctx == ctxImport || deep || !a.simple && !before && !a.inert(e.Path)) && r.when&onImport != 0
+		if r.when != 0 && !(ctx == ctxInstall && r.when&onInstall != 0 || imported) {
 			continue
 		}
 		if !caps.has(r.all) || (r.any != 0 && !caps.any(r.any)) {
@@ -193,6 +292,9 @@ func (a *analysis) file(e *artifact.Entry) {
 		if r.correlated && sev == Critical && !close(r, caps, hits) {
 			// Unrelated parts of a large bundle are weaker evidence.
 			sev = High
+		}
+		if deep && r.when != 0 && !imported && sev < Critical {
+			continue
 		}
 		conf := Heuristic
 		if r.correlated {
@@ -251,8 +353,12 @@ const maxBlank = 8
 // hiddenText finds characters that make a file read differently to a person
 // than to a machine.
 func (a *analysis) hiddenText(e *artifact.Entry) {
-	if a.contextOf(e.Path) == ctxInert && !reDoc.MatchString(e.Path) {
-		return
+	doc := reDoc.MatchString(e.Path)
+	if a.contextOf(e.Path) == ctxInert && !doc {
+		if !a.agentDocs[e.Path] {
+			return
+		}
+		doc = true
 	}
 	var tags, bidi, first, firstBidi, blank, blankRun, blankAt, firstBlank int
 	var blankFirst rune
@@ -286,12 +392,12 @@ func (a *analysis) hiddenText(e *artifact.Entry) {
 			Category: "prompt-injection", Severity: Critical, Confidence: Structural, Basis: "observed",
 			Path: e.Path, Line: line(e.Data, first), Excerpt: fmt.Sprintf("%d invisible characters", tags)})
 	}
-	if blank >= maxBlank && !reDoc.MatchString(e.Path) {
+	if blank >= maxBlank && !doc {
 		a.add(Finding{Rule: "hidden.invisible-code", Title: "source code contains a run of invisible characters, which can hold a hidden program",
 			Category: "obfuscation", Severity: High, Confidence: Structural, Basis: "observed",
 			Path: e.Path, Line: line(e.Data, firstBlank), Excerpt: fmt.Sprintf("%d invisible characters", blank)})
 	}
-	if bidi > 0 && !reDoc.MatchString(e.Path) {
+	if bidi > 0 && !doc {
 		a.add(Finding{Rule: "hidden.bidi", Title: "source code contains bidirectional control characters that can disguise its meaning",
 			Category: "obfuscation", Severity: Medium, Confidence: Structural, Basis: "observed",
 			Path: e.Path, Line: line(e.Data, firstBidi)})
