@@ -240,12 +240,20 @@ func TestArchiveThatReadsInTwoWays(t *testing.T) {
 	odd := pax(4)
 	owner := odd[1024:1536]
 	copy(owner[108:], "\x80\x00\x00\x00\x00X#@")
-	copy(owner[148:], "        ")
-	sum := 0
-	for _, c := range owner {
-		sum += int(c)
+	summed := func(h []byte) {
+		copy(h[148:], "        ")
+		sum := 0
+		for _, c := range h {
+			sum += int(c)
+		}
+		copy(h[148:], fmt.Sprintf("%06o\x00 ", sum))
 	}
-	copy(owner[148:], fmt.Sprintf("%06o\x00 ", sum))
+	summed(owner)
+	// npm refuses such a header and reads the file as headers.
+	hides := cat(block("x/a.py", '0', 4), pad("good"), make([]byte, 1024))
+	copy(hides[108:], "\xb6000000\x00")
+	copy(hides[257:], "USTAR")
+	summed(hides[:512])
 	for name, c := range map[string]struct {
 		data  []byte
 		wrong bool
@@ -261,6 +269,7 @@ func TestArchiveThatReadsInTwoWays(t *testing.T) {
 		"another PAX size":                   {pax(3), true},
 		"PAX size before a GNU header":       {pax(4, block("././@LongLink", 'L', 7), pad("x/a.py\x00")), true},
 		"the same PAX size and an odd owner": {odd, false},
+		"an odd owner in an odd format":      {hides, true},
 		"the same PAX size":                  {pax(4), false},
 		"tar":                                {tr, false},
 		"tar with more padding":              {cat(tr, make([]byte, 10240)), false},
@@ -1177,7 +1186,8 @@ func TestScriptThatHidesALargeZip(t *testing.T) {
 		comment       int
 		opaque        bool
 	}{{"__main__.py", "PK\x06\x07", 0, 0, true}, {"__main__.py", "PK\x06\x07", 0xffffffff, 0, true}, {"__main__.py", "PK\x06\x07", 1, 0xffff, true},
-		{"__main__.py", "\x00\x00\x00\x00", 0, 0, true}, {"__main__.py", "\x00\x00\x00\x00", 0, 0xffff, true}, {"pkg/__main__.py", "PK\x06\x07", 0xffffffff, 0, false}, {"__main__.pyi", "PK\x06\x07", 0xffffffff, 0, false}, {"__main__.pyc", "PK\x06\x07", 0xffffffff, 0, true}} {
+		{"__main__.py", "\x00\x00\x00\x00", 0, 0, true}, {"__main__.py", "\x00\x00\x00\x00", 0, 0xffff, true}, {"pkg/__main__.py", "PK\x06\x07", 0xffffffff, 0, false}, {"__main__.pyi", "PK\x06\x07", 0xffffffff, 0, false}, {"__main__.pyc", "PK\x06\x07", 0xffffffff, 0, true},
+		{"__main__/README.txt", "PK\x06\x07", 0xffffffff, 0, false}, {"__main__/__init__.py", "PK\x06\x07", 0xffffffff, 0, true}, {"__main__/__main__.pyc", "PK\x06\x07", 0xffffffff, 0, true}} {
 		var b bytes.Buffer
 		b.WriteString("#!/usr/bin/env python3\nprint('ok')\n\x00\x00")
 		start := uint64(b.Len())

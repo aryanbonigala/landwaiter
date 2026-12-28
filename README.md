@@ -126,7 +126,7 @@ A quiet run never approves anything. You can also have this done [automatically]
 
 ## How well it works
 
-Measured in December 2026 with samples that were not used to write the rules. The malware rows are first measurements, made with rule sets shortly before v0.1.5. v0.1.9 stops as many of the same samples or more.
+Measured in December 2026 with samples that were not used to write the rules. The malware rows are first measurements, made with rule sets shortly before v0.1.5. v0.1.10 stops as many of the same samples or more.
 
 | | Result | 95% interval |
 |---|---|---|

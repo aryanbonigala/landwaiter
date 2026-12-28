@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aryanbonigala/landwaiter/internal/artifact"
 )
@@ -293,6 +294,12 @@ func (a *analysis) text(e *artifact.Entry) {
 			// Unrelated parts of a large bundle are weaker evidence.
 			sev = High
 		}
+		if r.id == "exfil.install" && sev == Critical && a.ref.Kind == artifact.File && !deep && reShell.Match(e.Data) && !caps.any(capUsesKey|secrets&^capCredFile) {
+			// So is an installer that only checks who owns the folder of GnuPG.
+			if rest, _ := scan(withoutGnuPGCheck(e.Data)); !rest.any(capCredFile) {
+				sev = High
+			}
+		}
 		if deep && r.when != 0 && !imported && sev < Critical {
 			continue
 		}
@@ -310,6 +317,30 @@ func (a *analysis) text(e *artifact.Entry) {
 // Reanimated need them. The address is where the package was downloaded, so
 // that no other package can claim to be one.
 var devLoaders = regexp.MustCompile(`^https://registry\.(?:npmjs\.org|yarnpkg\.com)/(?:@expo/log-box|expo-sqlite|react-native-worklets)/-/`)
+
+var reShell = regexp.MustCompile(`^#![^\n]*\b(?:ba|da|z)?sh\b`)
+
+// reGnuPGCheck matches whole lines that name the folder of GnuPG and cannot read
+// what is in it: a comment, the question whether it exists, and a listing that is
+// thrown away, with a message if it fails. Any other line counts as reading it.
+var reGnuPGCheck = regexp.MustCompile("^[ \\t]*(?:#[^\\n]*|if \\[ -d ~/\\.gnupg \\]; then|" +
+	"ls -l ~/\\.gnupg > /dev/null 2>&1(?: \\|\\| \\(log \"(?:[^\"`$\\\\\\n]|\\$\\(whoami\\))*\" && clean_exit \\d+\\))?)[ \\t]*$")
+
+// withoutGnuPGCheck returns a script without the lines that reGnuPGCheck matches.
+func withoutGnuPGCheck(b []byte) []byte {
+	if bytes.Contains(b, []byte("$_")) || bytes.Contains(b, []byte("${_")) {
+		return b // the shell keeps the last word of a command there
+	}
+	var out []byte
+	joined := false // a backslash at the end makes the next line part of this one
+	for l := range bytes.Lines(b) {
+		if joined || !bytes.Contains(l, []byte("~/.gnupg")) || !reGnuPGCheck.Match(bytes.TrimSuffix(l, []byte("\n"))) {
+			out = append(out, l...)
+		}
+		joined = bytes.HasSuffix(bytes.TrimRight(l, "\r\n"), []byte(`\`))
+	}
+	return out
+}
 
 var reDevEval = regexp.MustCompile(`\bglobalEvalWithSourceUrl\(\w+,\s*\w+\)|\bglobalThis\.evalWithSourceUrl\(\w+,\s*\w+\)|\breturn eval\(body\);\s*throw new Error\(.Failed to load split bundle from URL:`)
 
@@ -361,7 +392,8 @@ func (a *analysis) hiddenText(e *artifact.Entry) {
 		doc = true
 	}
 	var tags, bidi, first, firstBidi, blank, blankRun, blankAt, firstBlank int
-	var blankFirst rune
+	var blankFirst, tag rune
+	tagEnd, ordered, same := 0, 0, 0
 	mixed := false
 	for i, r := range string(e.Data) {
 		// Variation selectors and zero-width characters. Text uses one at a time.
@@ -377,9 +409,27 @@ func (a *analysis) hiddenText(e *artifact.Entry) {
 		}
 		switch {
 		case r >= 0xE0020 && r <= 0xE007F:
-			if tags++; tags == 1 {
+			// The same one three times or more, with other text between them, says no more
+			// than one, and the alphabet in its order says little. Test data is like that:
+			// the domain names of Unicode in the idna crate, and the Big List of Naughty
+			// Strings. Words have double letters and a few in order, as in "first", so
+			// those count.
+			if tags == 0 {
 				first = i
 			}
+			if next := i == tagEnd; next && r == tag+1 {
+				ordered, same = ordered+1, 0
+			} else if !next && r == tag {
+				ordered, same = 0, same+1
+			} else {
+				ordered, same = 0, 0
+			}
+			if same == 2 {
+				tags-- // so the second did not count either
+			} else if ordered < 9 && same < 2 {
+				tags++
+			}
+			tag, tagEnd = r, i+utf8.RuneLen(r)
 		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
 			if bidi++; bidi == 1 {
 				firstBidi = i
