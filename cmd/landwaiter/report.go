@@ -30,7 +30,7 @@ func guessKind(name string) artifact.Kind {
 }
 
 // scanFile analyses a local file without any network access.
-func scanFile(name string, kind artifact.Kind) (*ledger.Record, error) {
+func scanFile(name string, kind artifact.Kind, hosts ...string) (*ledger.Record, error) {
 	start := time.Now()
 	f, err := os.Open(name)
 	if err != nil {
@@ -47,7 +47,7 @@ func scanFile(name string, kind artifact.Kind) (*ledger.Record, error) {
 	}
 	ref := artifact.Ref{Kind: kind, Source: filepath.Base(name), Digest: "sha256:" + hex.EncodeToString(h.Sum(nil)), Size: n}
 	c := artifact.Open(f, n, filepath.Base(name), artifact.DefaultLimits)
-	ev := policy.Evidence{Ref: ref, Static: analyze.Run(ref, c), Opaque: c.Opaque && kind == artifact.File,
+	ev := policy.Evidence{Ref: ref, Static: analyze.Run(ref, c, hosts...), Opaque: c.Opaque && kind == artifact.File,
 		Skipped: []string{"malware intelligence (offline scan)", "behavioural sandbox execution"}}
 	if ev.Static.Incomplete {
 		ev.Failures = append(ev.Failures, "static analysis did not finish")

@@ -533,12 +533,25 @@ func scan(args []string) (int, error) {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	asJSON := fs.Bool("json", false, "print the full record as JSON")
 	sarif := fs.Bool("sarif", false, "print findings as SARIF 2.1.0")
-	kind := fs.String("kind", "", "npm, pypi, crates.io or file (guessed from the name)")
+	kind := fs.String("kind", "", "npm, pypi, crates.io, git or file (guessed from the name)")
 	arg, ok := parseOne(fs, args)
 	if !ok {
 		return 2, errors.New("usage: landwaiter scan FILE")
 	}
-	rec, err := scanFile(arg, artifact.Kind(*kind))
+	switch artifact.Kind(*kind) {
+	case "", artifact.NPM, artifact.PyPI, artifact.Crate, artifact.Git, artifact.File:
+	default: // it would be inspected without the rules for its kind
+		return 2, fmt.Errorf("unknown kind %q; use npm, pypi, crates.io, git or file", *kind)
+	}
+	h, err := home()
+	if err != nil {
+		return 1, err
+	}
+	pol, err := policy.Load(policyPath(h)) // the hosts that the user trusts are in it
+	if err != nil {
+		return 1, err
+	}
+	rec, err := scanFile(arg, artifact.Kind(*kind), pol.InspectHosts...)
 	if err != nil {
 		return 1, err
 	}

@@ -461,8 +461,9 @@ func endsLikeProgram(r *io.SectionReader) bool {
 		if i += n; i < 46 || string(names[i-46:i-42]) != "PK\x01\x02" {
 			continue
 		}
-		name := string(names[i:min(len(names), i+int(binary.LittleEndian.Uint16(names[i-18:])))])
-		if name == "__main__.py" || name == "__main__.pyc" || strings.HasPrefix(name, "__main__/") {
+		name := names[i:min(len(names), i+int(binary.LittleEndian.Uint16(names[i-18:])))]
+		switch strings.TrimSuffix(string(name[:min(len(name), 30)]), "c") { // longer than any of these
+		case "__main__.py", "__main__/__init__.py", "__main__/__main__.py":
 			return true
 		}
 	}
@@ -618,8 +619,8 @@ func (t *headers) check(h *tar.Header) string {
 			}
 			numbers = numbers[:7] // the rest is the end of a long path, which can have any letters
 		}
-		for _, f := range numbers {
-			if f[0] >= 0x80 && string(b[257:262]) == "ustar" && !wholeNumber(f) {
+		for i, f := range numbers { // npm reads the first five in every format
+			if f[0] >= 0x80 && (i < 5 || string(b[257:262]) == "ustar") && !wholeNumber(f) {
 				return "a header has a number that some tools do not accept"
 			}
 		}
