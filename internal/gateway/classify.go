@@ -69,11 +69,11 @@ func asPython(ref artifact.Ref, p, agent string) artifact.Ref {
 	return ref
 }
 
-var npmHosts = []string{"registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "npm.jsr.io"}
+var npmHosts = artifact.HostNames(func(h artifact.Host) bool { return h.NPM })
 
 // registryHosts serve only named packages. An archive from one of them that
 // cannot be named cannot be looked up, which is a failed check.
-var registryHosts = []string{"registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "files.pythonhosted.org", "static.crates.io"}
+var registryHosts = artifact.HostNames(func(h artifact.Host) bool { return h.Named })
 
 // sourceURL is a URL without credentials, query or fragment, which may hold
 // signatures and tokens.
@@ -86,8 +86,7 @@ var (
 	reArchiveExt  = regexp.MustCompile(`(?i)\.(?:tgz|tar\.gz|tbz2?|tar\.bz2|tar|zip|whl|crate)$`)
 	reAgentFile   = regexp.MustCompile(`(?i)/(?:SKILL|CLAUDE|AGENTS|GEMINI)\.md$`)
 	reShebang     = regexp.MustCompile(`^(?:\xef\xbb\xbf)?#!`)
-	rawHosts      = []string{"raw.githubusercontent.com", "gist.githubusercontent.com", "codeload.github.com",
-		"objects.githubusercontent.com", "release-assets.githubusercontent.com", "files.pythonhosted.org", "static.crates.io"}
+	rawHosts      = artifact.HostNames(func(h artifact.Host) bool { return h.Files })
 )
 
 // runnableName reports whether a path names something that is run or obeyed.
@@ -95,11 +94,31 @@ func runnableName(p string) bool {
 	return reRunnableExt.MatchString(p) || reAgentFile.MatchString(p)
 }
 
-// claimsArchive reports whether the first or the last address, or the name that
-// the server suggests, is that of an archive that can be inspected.
-func claimsArchive(first, last string, h http.Header) bool {
+// claims is what the names of a download say about its format.
+type claims struct{ zip, tar bool }
+
+// claimed reads the first and the last address, and the name that the server
+// suggests.
+func claimed(first, last string, h http.Header) (c claims) {
 	_, p, _ := mime.ParseMediaType(h.Get("Content-Disposition"))
-	return reArchiveExt.MatchString(first) || reArchiveExt.MatchString(last) || reArchiveExt.MatchString(p["filename"])
+	for _, n := range []string{first, last, p["filename"]} {
+		if ext := strings.ToLower(reArchiveExt.FindString(n)); ext == ".zip" || ext == ".whl" {
+			c.zip = true
+		} else if ext != "" {
+			c.tar = true
+		}
+	}
+	return c
+}
+
+// fits reports whether the file is what its names and the package manager that
+// asked for it take it for. A tool that expects the other format could find
+// other files in it.
+func (c claims) fits(kind artifact.Kind, zip, tar bool) bool {
+	if kind == artifact.NPM || kind == artifact.Crate {
+		c.tar = true
+	}
+	return (!c.zip || zip) && (!c.tar || tar) && (kind == artifact.File || zip || tar)
 }
 
 // isArtifact decides whether a successful response must be inspected.

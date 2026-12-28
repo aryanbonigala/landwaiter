@@ -319,6 +319,9 @@ func localEnv(h, session string) ([]string, error) {
 	env := proxyEnv("http://"+session+defaultAddr(), filepath.Join(h, "ca"), filepath.Join(h, "cache"))
 	if session != "" {
 		env = append(env, noProxyLogin(os.Getenv("GIT_CONFIG_COUNT"))...)
+		// Without this git waits to be asked for the session, which never happens,
+		// and its messages would reach every agent.
+		env = append(env, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
 	}
 	if pol, err := policy.Load(policyPath(h)); err == nil && pol.ObserveInstalls {
 		env = append(env, patience()...)

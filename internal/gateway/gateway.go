@@ -59,15 +59,7 @@ type Gateway struct {
 
 // artifactHosts serve software. Everything they return is inspected, apart
 // from the metadata that classify recognises.
-var artifactHosts = []string{
-	"registry.npmjs.org", "registry.yarnpkg.com", "registry.npmmirror.com", "npm.jsr.io",
-	"pypi.org", "files.pythonhosted.org", "download.pytorch.org",
-	"static.crates.io", "index.crates.io", "crates.io",
-	"github.com", "codeload.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com",
-	"release-assets.githubusercontent.com", "gist.github.com", "gist.githubusercontent.com",
-	"gitlab.com", "bitbucket.org", "codeberg.org", "cdn.sheetjs.com",
-	"media.githubusercontent.com", "cdn.npmmirror.com",
-}
+var artifactHosts = artifact.HostNames(func(artifact.Host) bool { return true })
 
 // inspectingClients honour the CA bundle variables, so their traffic to any
 // host can be inspected.
@@ -123,11 +115,7 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener) error {
 	return nil
 }
 
-func matchHost(host string, list []string) bool {
-	return slices.ContainsFunc(list, func(h string) bool {
-		return host == h || strings.HasPrefix(h, ".") && strings.HasSuffix(host, h)
-	})
-}
+func matchHost(host string, list []string) bool { return artifact.MatchHost(host, list) }
 
 type mode int
 

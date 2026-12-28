@@ -11,7 +11,7 @@ An agent's downloads go through a local HTTPS proxy, the *gateway*. For each res
 5. records the evidence and decision (`internal/ledger`);
 6. sends the bytes **from the file descriptor it opened in step 1**, or a refusal.
 
-Metadata, such as registry JSON, passes through unchanged, so lockfiles keep their normal URLs.
+Metadata, such as registry JSON, passes through, so lockfiles keep their normal URLs. Only the install scripts listed in npm metadata are removed, as described below.
 
 ## Why a proxy, and not command parsing
 
@@ -70,7 +70,23 @@ Hosts that are not known for downloads are tunnelled without decryption, except 
 
 A download can start at an inspected host and be redirected to one that is not known for downloads. For `GET` and `HEAD` the gateway follows such a redirect itself and inspects what comes back, judged by both the first and the last address. It does this for `curl` and `wget` too, so they see the final reply and not the redirect. While the way stays on the site that was asked, the gateway sends the client's headers and the site's cookies along. After that it sends only `User-Agent` and `Accept`, so a download that needs a login at a second site fails. `git` gets the redirect itself, because it has to know the new address. In enforced mode every step has to be allowed by the policy. Other redirects go back to the client with the address written out plainly, because programs disagree on how to read odd ones. An address that cannot be read clearly is refused.
 
-If the address or the server gives a download the name of a package or of an archive such as `.tgz` or `.zip`, it has to be a zip or tar archive. Anything else under such a name is refused.
+If the address or the server gives a download that is inspected the name of a package or of an archive such as `.tgz` or `.zip`, it has to be a zip or tar archive. Anything else under such a name is refused. Plain text or a page is not inspected only because the server gives it such a name. `.whl` and `.zip` have to be a zip, the others and packages for npm and Cargo a tar.
+
+Tools do not agree on how to read an unusual archive, and one of them could unpack a file that the inspection did not see. So the gateway refuses an archive that leaves room for that: data after the end of a tar, headers that contradict each other, a file stored through a link, or a zip in which the local headers, the directory and the end record do not account for every byte in the same way. One case is accepted, because ordinary backups look like that: a tar in which a zip is stored can also be opened as that zip. A file in a zip may have a second name in Unicode, which only some tools use, so it is inspected under both names. I compared the result with the readers of npm, Python and bsdtar on 160,000 archives with altered headers, and corrected what they found and the gateway did not.
+
+What a file looks like is up to its author. A shell runs a file that starts like an archive or a program just as well as any other. So a file that the command of an npm install script names is read as a script, whatever it starts with, and so is one with the name of a script. If a download has the name of a script, such as `install.sh`, or starts with `#!` but is not plain text, the readable lines in it are inspected as well, because a shell passes over the rest. An archive called `.php`, `.json`, `.toml`, `.md` or `.mdc` is only inspected as an archive, because pages with such names send any kind of file. A tar in the old form without a mark looks like an ordinary file, so it is inspected as both. A file that is a tar and also starts like another format is refused. Text with zero bytes is read with and without them.
+
+### What is followed
+
+These files count as code that an installation runs, and need a review if they are too large to be read in full:
+
+- what npm, pip or Cargo runs by itself: `binding.gyp`, `setup.py`, `.pth` files that Python reads at every start, and `build.rs`. In a source distribution, a `.pth` file that is not text is taken for the weights of a model;
+- files that the command of an npm install script names, and what they import from JavaScript. JSON that a program imports is data and needs no review for its size. What the command does with a file makes no difference, so a program that is too large needs a review even if the command only makes it executable. Files behind four imports are part of the program and only count as install code for critical findings. The imports of a file are followed only once, so a file can count as further away than its shortest way;
+- modules next to `setup.py` or a `.pth` file that it imports or starts with `-m`.
+
+This finds the usual ways to write an import, not all of them. For example, only the first module of an `import` in `setup.py` is followed, and only if the line starts with it. In JavaScript, it has to be a plain path in quotes that starts with a dot.
+
+Other ways to start something are not followed: `npm run`, a command inside JavaScript or Python, the imports of a Python module, and names with other characters than letters without accents, digits and `. _ - @ / \`. A `package.json` that is valid JSON is never taken for a script. Files that are reached in these ways are judged as ordinary code if they are text.
 
 Many programs accept the body of an error reply as if it were the file. The gateway passes on an ordinary error message, but leaves out a body that it would otherwise have to inspect. Replies of a git server are passed on without inspection, because the objects a git client asks for were inspected before. They have to look like such a reply, come from the host that was asked, and not go to `curl` or `wget`.
 

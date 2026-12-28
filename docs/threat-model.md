@@ -54,7 +54,8 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Substituted artifacts, changing servers | Prevented (R2) |
 | Install scripts that only the npm registry lists, not the package | Prevented for inspected registries, which include private ones from your settings |
 | A script under an address without a file ending | Recognised by its first line (`#!`) or the type the server gives. A script that has neither looks like a page and is **not inspected**, unless it comes from a host such as raw.githubusercontent.com |
-| Hostile archives | Detects traversal, links, duplicates, bombs |
+| Hostile archives | Detects traversal, links, duplicates, bombs, and archives that tools can read in different ways |
+| Scripts that look like another kind of file | Detects them if they have the name of a script such as `install.sh`, start with `#!` or are named in the command of an npm install script. In a direct download, the readable lines of a file that a shell would run are inspected too, for files up to 4 MB. Another file that is not text is not inspected. [What is followed](architecture.md#what-is-followed) has limits |
 | Agent hooks, MCP definitions, traffic redirection in repositories | Detects |
 | Hidden text, known injection phrases | Detects; paraphrases pass |
 | Prompt injection against the auditor | Not applicable: no model takes part in decisions |

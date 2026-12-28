@@ -117,6 +117,9 @@ func (g *Gateway) follow(r, out *http.Request, resp *http.Response) (*http.Respo
 	jar, _ := cookiejar.New(nil)
 	for hops := 0; ; hops++ {
 		loc := resp.Header.Get("Location")
+		if resp.StatusCode/100 == 3 && loc == "" && len(resp.Header["Location"]) > 1 { // some clients skip an empty one
+			return resp, errors.New("cannot tell where the redirect leads")
+		}
 		if resp.StatusCode/100 != 3 || loc == "" { // curl follows every 3xx
 			return resp, nil
 		}
@@ -253,7 +256,7 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	if !stream {
 		head, _ = body.Peek(512)
 	}
-	enc := strings.ToLower(resp.Header.Get("Content-Encoding"))
+	enc := strings.ToLower(strings.TrimSpace(strings.Join(resp.Header["Content-Encoding"], ",")))
 	if resp.StatusCode >= 300 {
 		// Many clients take the body of such a reply for the file. A message is
 		// passed on, anything that would have to be inspected is left out.
@@ -308,7 +311,7 @@ func (g *Gateway) inspectResponse(w http.ResponseWriter, r *http.Request, scheme
 	if ref.Kind == artifact.File && !runnableName(r.URL.Path) && runnableName(at.Path) {
 		ref.Source = sourceURL(at.Scheme, at.Host, at) // the name decides which rules apply
 	}
-	rec, spool, err := g.investigate(r.Context(), ref, matchHost(name, registryHosts), claimsArchive(r.URL.Path, at.Path, resp.Header), body, resp.ContentLength, resp.Header.Get("Last-Modified"))
+	rec, spool, err := g.investigate(r.Context(), ref, matchHost(name, registryHosts), claimed(r.URL.Path, at.Path, resp.Header), body, resp.ContentLength, resp.Header.Get("Last-Modified"))
 	if err != nil && r.Context().Err() != nil {
 		return // nobody is left to tell
 	}
@@ -354,7 +357,7 @@ func Explain(v policy.Verdict, label, digest string, reasons []string) string {
 
 // investigate spools body, analyses it and records the decision. The returned
 // file is open and positioned anywhere; the caller owns it.
-func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry, archive bool, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
+func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry bool, names claims, body io.Reader, want int64, modified string) (*ledger.Record, *os.File, error) {
 	start := time.Now()
 	f, err := os.CreateTemp(filepath.Join(g.Ledger.Dir, "quarantine"), "incoming-*")
 	if err != nil {
@@ -376,7 +379,12 @@ func (g *Gateway) investigate(ctx context.Context, ref artifact.Ref, registry, a
 		return fail(fmt.Errorf("short download: %d of %d bytes", n, want))
 	}
 	named, broken := ref, false
-	if (archive || ref.Kind != artifact.File) && !artifact.IsPackage(f, n) {
+	fits := names.fits(ref.Kind, false, false)
+	if !fits { // the name asks for a format, so it is worth the work to look
+		zip, tar := artifact.PackageFormat(f, n)
+		fits = names.fits(ref.Kind, zip, tar)
+	}
+	if !fits {
 		// Judged as a plain file, and refused, because npm or pip may still find a
 		// package in it. The name is looked up all the same.
 		broken = true
@@ -431,6 +439,9 @@ func (g *Gateway) static(ctx context.Context, ev *policy.Evidence, open func() *
 	if ev.Ref.Kind == artifact.File {
 		label = path.Base(ev.Ref.Source) // the name decides which rules apply
 	}
+	if len(g.Policy.InspectHosts) > 0 {
+		label += " inspecting " + strings.Join(g.Policy.InspectHosts, ",") // the rules use them
+	}
 	if res, opaque, ok := g.Ledger.Static(ev.Ref.Digest, label); ok {
 		ev.Static, ev.Opaque = res, opaque && ev.Ref.Kind == artifact.File
 		return true
@@ -450,7 +461,7 @@ func (g *Gateway) static(ctx context.Context, ev *policy.Evidence, open func() *
 		}
 	}()
 	c := open()
-	ev.Static = analyze.Run(ev.Ref, c)
+	ev.Static = analyze.Run(ev.Ref, c, g.Policy.InspectHosts...)
 	ev.Opaque = c.Opaque && ev.Ref.Kind == artifact.File
 	if ev.Static.Incomplete {
 		ev.Failures = append(ev.Failures, "static analysis did not finish")

@@ -305,3 +305,15 @@ func TestConditionalApproval(t *testing.T) {
 		}
 	}
 }
+
+// The user's own hosts are not foreign, but what a project names is.
+func TestInspectedHostsAreNotForeign(t *testing.T) {
+	const man = `{"dependencies":{"a":"https://packages.example.com/a.tgz"}}`
+	for want, hosts := range map[bool][]string{false: {"packages.example.com"}, true: {"other.example.com"}} {
+		c := artifact.NewCollector(artifact.DefaultLimits)
+		c.Add("package/package.json", false, "", int64(len(man)), strings.NewReader(man))
+		if got := worst(Run(artifact.Ref{Kind: artifact.NPM, Name: "x"}, c.Contents(), hosts...)) >= High; got != want {
+			t.Errorf("%v: stopped %v", hosts, got)
+		}
+	}
+}
