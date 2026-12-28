@@ -74,6 +74,7 @@ func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
 	a.first()
 	a.links()
 	a.structure()
+	a.bytecode() // before surfaces, which can drop what is not text
 	a.surfaces()
 	a.scanAll()
 	a.res.Findings = unrepeated(a.res.Findings)

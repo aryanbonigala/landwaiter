@@ -16,10 +16,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -32,6 +32,7 @@ import (
 	"github.com/aryanbonigala/landwaiter/internal/observe"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
 	"github.com/aryanbonigala/landwaiter/internal/registries"
+	"github.com/aryanbonigala/landwaiter/internal/update"
 )
 
 var version = "dev"
@@ -52,6 +53,7 @@ Usage:
   landwaiter revoke DIGEST
   landwaiter init codex [--write]       set up OpenAI Codex
   landwaiter hook claude|codex          agent hook entry point
+  landwaiter update                     install the newest release now
   landwaiter version
 
 State and policy live in ~/.landwaiter (override with LANDWAITER_HOME).
@@ -98,7 +100,17 @@ func run(args []string) (int, error) {
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "serve":
-		return 0, serve(h, args)
+		self, err := os.Executable() // before an update replaces it
+		if err != nil {
+			return 1, err
+		}
+		again, err := serve(h, self, args)
+		if again && err == nil {
+			err = syscall.Exec(self, os.Args, os.Environ()) // the new version, as the same process
+		}
+		return 0, err
+	case "update":
+		return 0, updateCmd(h)
 	case "start":
 		return 0, ensure(h)
 	case "stop":
@@ -133,11 +145,7 @@ func run(args []string) (int, error) {
 	case "hook":
 		return hookCmd(h, args)
 	case "version", "--version":
-		v := version
-		if bi, ok := debug.ReadBuildInfo(); ok && v == "dev" && bi.Main.Version != "" {
-			v = bi.Main.Version
-		}
-		fmt.Println("landwaiter", v)
+		fmt.Println("landwaiter", currentVersion())
 		return 0, nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -148,7 +156,8 @@ func run(args []string) (int, error) {
 
 func policyPath(h string) string { return filepath.Join(h, "policy.json") }
 
-func serve(h string, args []string) error {
+// serve runs the gateway. again is true if it ended for a new version to take over.
+func serve(h, self string, args []string) (again bool, err error) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", defaultAddr(), "listen address")
 	enforced := fs.Bool("enforced", false, "deny all egress that is not inspected or allowed by policy")
@@ -156,24 +165,24 @@ func serve(h string, args []string) error {
 
 	pol, err := policy.Load(policyPath(h))
 	if err != nil {
-		return err
+		return false, err
 	}
 	led, err := ledger.Open(h)
 	if err != nil {
-		return err
+		return false, err
 	}
 	l, err := net.Listen("tcp", *addr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// After the port is taken, so that no other gateway is using the certificate.
 	authority, err := ca.Repair(filepath.Join(h, "ca"))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !*enforced {
 		if err := os.WriteFile(filepath.Join(h, "gateway.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
-			return err
+			return false, err
 		}
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -182,6 +191,7 @@ func serve(h string, args []string) error {
 	lg.Printf("gateway listening on %s (enforced=%v)", l.Addr(), *enforced)
 	startBackgroundRecheck(ctx, h, pol, *enforced, wallClock{}, lg)
 	g := gateway.New(authority, led, pol, *enforced, lg)
+	idle := g.Idle
 	if (pol.Observe || pol.ObserveInstalls) && !*enforced {
 		o := newAutoObserver(h, led, lg)
 		if pol.Observe {
@@ -196,6 +206,12 @@ func serve(h string, args []string) error {
 			}
 		}()
 		go o.loop(ctx)
+		idle = func() time.Duration {
+			if o.busy() {
+				return 0
+			}
+			return g.Idle()
+		}
 		defer func() { // let a running container be removed
 			cancel()
 			select {
@@ -204,7 +220,13 @@ func serve(h string, args []string) error {
 			}
 		}()
 	}
-	return g.Serve(ctx, l)
+	var updated atomic.Bool
+	startAutoUpdate(ctx, h, pol, *enforced, wallClock{}, lg, releaseInstaller(h, self, time.Duration(pol.UpdateAfterDays)*24*time.Hour), idle, func() {
+		updated.Store(true)
+		cancel()
+	})
+	err = g.Serve(ctx, l)
+	return updated.Load(), err
 }
 
 // healthy asks the gateway for its reserved page.
@@ -254,7 +276,7 @@ func ensure(h string) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("gateway did not start on %s; see %s", addr, logf.Name())
+	return fmt.Errorf("gateway did not start on %s; see %s%s", addr, logf.Name(), update.Back(h, currentVersion(), self))
 }
 
 func stop(h string) error {
@@ -286,6 +308,9 @@ func status(h string, args []string) (int, error) {
 		fmt.Printf("gateway  %s (%s)\nstate    %s\n", state, *addr, h)
 		if _, err := policy.Load(policyPath(h)); err != nil {
 			return 1, err
+		}
+		if note := update.Load(h).Note(); note != "" {
+			fmt.Println("update  ", note)
 		}
 	}
 	if !ok {

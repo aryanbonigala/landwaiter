@@ -1163,6 +1163,10 @@ func (s *start) ReadFrom(r io.Reader) (n int64, err error) {
 	return n, err
 }
 
+// PycHeader is the length of the header of a compiled Python file. It is always kept,
+// because it says whether Python would run the file.
+const PycHeader = 16
+
 // keep records a file. data is its content, or the start of it. What does not look
 // like text has a budget of its own, so that it cannot displace what does.
 func (o *opener) keep(p string, exec bool, f Format, data []byte, size int64) {
@@ -1178,6 +1182,8 @@ func (o *opener) keep(p string, exec bool, f Format, data []byte, size int64) {
 			e.Data = bytes.Clone(data)
 			e.Partial = n < size
 			o.binaries += n
+		} else if strings.HasSuffix(p, ".pyc") {
+			e.Data, e.Partial = bytes.Clone(data[:min(len(data), PycHeader)]), true
 		}
 		if script && (e.Data == nil || e.Partial) {
 			o.out.gap("truncated", p, "only a part of the file was inspected as text")

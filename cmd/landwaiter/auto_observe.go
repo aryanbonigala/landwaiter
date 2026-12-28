@@ -181,6 +181,14 @@ func runnable(ref artifact.Kind, k observe.Kind) bool {
 	return k == observe.Script || k != "" && (ref == artifact.NPM || ref == artifact.PyPI)
 }
 
+// busy reports whether a sandbox run is under way or waits, so that somebody expects
+// its result.
+func (a *autoObserver) busy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.waiting)+len(a.trials) > 0
+}
+
 func (a *autoObserver) tell(e ledger.Event, session string) {
 	e.Session = session
 	if err := a.led.Log(e); err != nil {

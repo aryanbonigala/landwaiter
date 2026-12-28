@@ -72,7 +72,7 @@ func printRecord(w io.Writer, r *ledger.Record, asJSON, sarif bool) error {
 	}
 	fmt.Fprintf(w, "\nSource    %s\nDigest    %s\nSize      %d bytes\n", clean(ev.Ref.Source), ev.Ref.Digest, ev.Ref.Size)
 	c := ev.Static.Coverage
-	fmt.Fprintf(w, "Coverage  %d of %d files inspected, %d native binaries not analysed\n", c.Inspected, c.Files, c.Binaries)
+	fmt.Fprintf(w, "Coverage  %d of %d files inspected, %d compiled files not analysed\n", c.Inspected, c.Files, c.Binaries)
 	for _, g := range c.Gaps[:min(len(c.Gaps), 5)] {
 		fmt.Fprintf(w, "          gap: %s\n", clean(g))
 	}

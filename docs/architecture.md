@@ -84,6 +84,8 @@ These files count as code that an installation runs, and need a review if they a
 - files that the command of an npm install script names, and what they import from JavaScript. JSON that a program imports is data and needs no review for its size. What the command does with a file makes no difference, so a program that is too large needs a review even if the command only makes it executable. Files behind four imports are part of the program and only count as install code for critical findings. The imports of a file are followed only once, so a file can count as further away than its shortest way;
 - modules next to `setup.py` or a `.pth` file that it imports or starts with `-m`.
 
+Python can run a compiled file from `__pycache__` in place of the source next to it. Landwaiter does not decompile these files. Needs a review: one that Python uses without comparing it with the source, one that comes without any source, and one that contains names such as `urlopen` or `subprocess` that its source does not have. Other compiled files that Python would use are counted as not analysed. So is one that is larger than 4 MB, or that comes after 64 MB of other files that are not text, and its names are then not compared. Somebody who puts such names in a comment of the source can get past the last check.
+
 This finds the usual ways to write an import, not all of them. For example, only the first module of an `import` in `setup.py` is followed, and only if the line starts with it. In JavaScript, it has to be a plain path in quotes that starts with a dot.
 
 Other ways to start something are not followed: `npm run`, a command inside JavaScript or Python, the imports of a Python module, and names with other characters than letters without accents, digits and `. _ - @ / \`. A `package.json` that is valid JSON is never taken for a script. Files that are reached in these ways are judged as ordinary code if they are text.
@@ -96,6 +98,6 @@ Go's standard library, one dependency (`mvdan.cc/sh`, a shell parser used only b
 
 ## State
 
-`~/.landwaiter` holds `policy.json`, `approvals.json`, `events.jsonl` (append-only log), `records/` (full evidence), `static/` (cached analysis, keyed by digest, identity and rule version), `quarantine/` (refused files, for inspection), `cache/`, `ca/`, and two small files that remember when past downloads were last rechecked and which alerts were shown. Separate package-manager caches prevent files fetched before landwaiter was installed from being reused unseen.
+`~/.landwaiter` holds `policy.json`, `approvals.json`, `events.jsonl` (append-only log), `records/` (full evidence), `static/` (cached analysis, keyed by digest, identity and rule version), `quarantine/` (refused files, for inspection), `cache/`, `ca/`, small files that remember when past downloads were last rechecked, which alerts were shown and what the last update came to, and `previous-version`, the program before the last update. Separate package-manager caches prevent files fetched before landwaiter was installed from being reused unseen.
 
 Verdicts are not cached. Each download is evaluated again with current policy and with intelligence no more than an hour old.

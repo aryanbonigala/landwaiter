@@ -13,6 +13,7 @@ import (
 
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
+	"github.com/aryanbonigala/landwaiter/internal/update"
 )
 
 // Agent names a supported integration.
@@ -111,6 +112,10 @@ func (h Host) sessionStart(agent Agent, ev input, out io.Writer) error {
 	ctxMsg := intro
 	if extra := h.recheckNotice(); extra != "" {
 		ctxMsg += " " + extra
+	}
+	// Only the version is shown: the reason can contain text from the network.
+	if st := update.Load(h.Home); st.Problem != "" && update.Newer(st.Version, "v0.0.0") {
+		ctxMsg += " landwaiter could not update itself to " + st.Version + ". Tell the user and suggest `landwaiter status`, which gives the reason."
 	}
 	return emit(out, specific{Event: ev.Event, Context: ctxMsg})
 }

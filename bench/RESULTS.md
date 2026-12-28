@@ -4,6 +4,8 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 28 December 2026
 
+**v0.1.11** (rule set `2026.12.28-1`) adds a check for compiled Python files that replace their source. I ran the measurements for v0.1.10 below again, with the same results. The check gave no false alarm on 1,906 files that Python 3.11, 3.13 and 3.14 compiled from their own standard libraries. I have no figure for how much malware it finds, because the samples contain almost none of this kind.
+
 **v0.1.10** (rule set `2026.12.27-1`) corrects false alarms. For the first time I scanned Rust packages: the 1,000 most used on crates.io. Earlier versions blocked two of them, `idna` and `aws-sdk-s3`, because of test files that contain invisible characters. Many Rust projects need `idna`. v0.1.10 stops none of the 1,000, but I corrected the rule with these two, so this is not an independent measurement. It stops the same 667 of 771 malware samples and the same 2 of 1,186 popular npm and Python packages as v0.1.9. I also scanned 747 popular GitHub repositories as an agent would clone them. Both versions stop the same 32.
 
 **v0.1.9** (rule set `2026.12.26-2`) refuses archives that tools can read in different ways and inspects install scripts that looked like another kind of file. The rules for code are those of v0.1.7. It stops the same 667 of 771 malware samples as v0.1.7, so none of them used such an archive. Of 1,186 packages drawn at random from the 8,000 most popular, 2 were stopped (`@scarf/scarf` and `pipedream`), both by rules that already existed. I had corrected the new archive checks with about half of these packages, so this is not an independent measurement. The results of `stacks.sh` and `hard_benign.sh` did not change.
