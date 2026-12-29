@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aryanbonigala/landwaiter/internal/analyze"
@@ -51,6 +52,9 @@ type Gateway struct {
 	quarantineURL func(scheme, host, repo string) string
 	slots         chan struct{} // bounds concurrent analyses
 	tunnels       sync.Map      // hosts already logged as tunnelled
+
+	busy    atomic.Int64 // open connections
+	lastUse atomic.Int64 // when the last one ended
 
 	registriesMu sync.Mutex
 	registries   []string // found in the user's settings
@@ -101,6 +105,14 @@ func publicOnly(addr string) error {
 }
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// Idle returns for how long no connection has been open.
+func (g *Gateway) Idle() time.Duration {
+	if g.busy.Load() > 0 {
+		return 0
+	}
+	return time.Since(time.Unix(0, g.lastUse.Load()))
+}
 
 // Serve accepts proxy connections until ctx ends.
 func (g *Gateway) Serve(ctx context.Context, l net.Listener) error {
@@ -172,6 +184,11 @@ func (g *Gateway) found() []string {
 
 // ServeHTTP handles CONNECT and plain-HTTP proxy requests.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.busy.Add(1)
+	defer func() {
+		g.lastUse.Store(time.Now().UnixNano())
+		g.busy.Add(-1)
+	}()
 	r = r.WithContext(withSession(r.Context(), r.Header.Get("Proxy-Authorization")))
 	if r.Method == http.MethodConnect {
 		g.connect(w, r)

@@ -68,6 +68,7 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Compiled code, model weights, pickles, notebooks | **Not covered.** A direct download of a compiled program needs review |
 | Container images, Homebrew, system packages | **Not covered** in managed mode. Unreachable in enforced mode by default |
 | Web pages read by the agent's own tools, MCP traffic | **Not covered** |
+| A harmful release of landwaiter itself | The gateway installs a release only after it has been public and unchanged for a week. **A takeover of the project that nobody notices in that time is not stopped.** `update_after_days: 0` turns updates off |
 | Newly reported malware that is already installed | In managed mode the gateway rechecks past downloads daily and the next session is told. `landwaiter recheck` can also be run by hand. Enforced mode does not recheck automatically |
 
 ## Observing hostile code

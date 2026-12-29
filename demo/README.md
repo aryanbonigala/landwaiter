@@ -30,7 +30,7 @@ Next step: choose a different version or a well-maintained alternative, and tell
 
 ```text
 $ landwaiter report sha256:d8c34856…
-Coverage  1 of 1 files inspected, 0 native binaries not analysed
+Coverage  1 of 1 files inspected, 0 compiled files not analysed
 Intel     not checked
 Install   runs its own code during installation
 

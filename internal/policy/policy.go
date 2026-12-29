@@ -56,11 +56,14 @@ type Policy struct {
 	// installation until it has been run in a sandbox, in managed mode. Default
 	// false. Ignored in enforced mode.
 	ObserveInstalls bool `json:"observe_installs"`
+	// UpdateAfterDays is how long a release of landwaiter has to be public before
+	// the managed gateway installs it. Default 7. Zero turns updates off.
+	UpdateAfterDays int `json:"update_after_days"`
 }
 
 // Default is used when no policy file exists.
 func Default() Policy {
-	return Policy{IntelRequired: true, FreshHours: 48, MaxGitTips: 64, Recheck: true}
+	return Policy{IntelRequired: true, FreshHours: 48, MaxGitTips: 64, Recheck: true, UpdateAfterDays: 7}
 }
 
 // Load reads a policy file. A missing file means Default. A file that cannot
@@ -79,6 +82,9 @@ func Load(path string) (Policy, error) {
 	d.DisallowUnknownFields()
 	if err := d.Decode(&p); err != nil {
 		return p, fmt.Errorf("policy %s: %w", path, err)
+	}
+	if p.UpdateAfterDays < 0 || p.UpdateAfterDays > 365 {
+		return p, fmt.Errorf("policy %s: update_after_days must be between 0 and 365", path)
 	}
 	for _, s := range p.TrustedSources {
 		if host, rest, ok := strings.Cut(s, "/"); !ok || rest == "" || !strings.Contains(host, ".") || !strings.HasSuffix(s, "/") {

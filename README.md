@@ -85,7 +85,7 @@ It has been tested with npm, pnpm, Yarn, Bun, pip, uv, pipx, Poetry, Cargo, git,
 ## What it checks
 
 - **Known malware:** [OSV](https://osv.dev), which includes the OpenSSF malicious-packages feed.
-- **Code that runs by itself:** npm lifecycle scripts and what they import, `setup.py`, `build.rs`, `.pth` files.
+- **Code that runs by itself:** npm lifecycle scripts and what they import, `setup.py`, `build.rs`, `.pth` files, and compiled Python files that replace their source.
 - **What that code does:** reading credentials, collecting the environment, sending data out, decoding and running hidden payloads, registering background tasks, wiping files.
 - **Things aimed at agents:** repositories that install hooks or MCP servers, redirect an agent's traffic, hide invisible text, or carry instructions like "ignore previous instructions".
 - **Hostile archives:** path traversal, escaping links, duplicate members, archive bombs.
@@ -113,6 +113,10 @@ SUSPICIOUS  suspicious.sh
 A quiet run never approves anything. You can also have this done [automatically](docs/observe.md#running-it-automatically) for items refused for review, or use [strict mode](docs/observe.md#strict-mode) to try packages with install scripts before they are delivered. [How it works, and how malware can fool it](docs/observe.md)
 
 **When something turns out to be malware later**, landwaiter tells you and your next agent session. It looks up what it has already let through once a day. [Details](docs/configuration.md#the-daily-recheck)
+
+## Updates
+
+The managed gateway updates itself. Once a day it looks at the releases of this project and installs the newest one that has been public, with the same file, for a week. If that fails, the version you have keeps working, and `landwaiter status` gives the reason. `landwaiter update` does not wait for the week, and `"update_after_days": 0` turns updates off. [What this trusts](docs/configuration.md#updates)
 
 ## Levels of protection
 
@@ -155,7 +159,7 @@ The [threat model](docs/threat-model.md) lists all of this against each threat.
 
 ## Privacy
 
-Everything runs on your machine. The only thing sent out is the **name and version** of public packages, to osv.dev. In managed mode that lookup also runs daily for packages already given. File contents, paths and repository names are not sent. There is no telemetry and no account. To run without the lookup, see [configuration](docs/configuration.md).
+Everything runs on your machine. Landwaiter sends out the **name and version** of public packages, to osv.dev, and asks GitHub once a day for new versions of itself. In managed mode that lookup also runs daily for packages already given. File contents, paths and repository names are not sent. There is no telemetry and no account. To run without the lookup, see [configuration](docs/configuration.md).
 
 The gateway reads HTTPS traffic from shell commands to known download hosts, using a certificate authority created on your machine. It is never added to your system or browser trust store. [Details and risks](docs/architecture.md#the-local-certificate-authority).
 

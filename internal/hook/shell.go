@@ -138,7 +138,7 @@ func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, d
 		}
 	case "landwaiter":
 		switch sub {
-		case "approve", "revoke", "stop", "init", "policy", "serve", "start":
+		case "approve", "revoke", "stop", "init", "policy", "serve", "start", "update":
 			r.raise(human, "Only the user may change what landwaiter permits.")
 		}
 	case "curl", "wget":
