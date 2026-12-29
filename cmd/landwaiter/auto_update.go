@@ -46,6 +46,13 @@ func released() string {
 	return currentVersion()
 }
 
+// updatable reports whether this copy looks after itself: neither a package manager
+// nor somebody who builds it from source does.
+func updatable(h, self string) bool {
+	_, err := update.New(self, h, nil)
+	return err == nil && update.Newer(released(), "v0.0.0")
+}
+
 // installer finds and installs a release that is old enough. It returns its version,
 // or none if there is nothing to do. With an error, the version is the one that
 // could not be installed.

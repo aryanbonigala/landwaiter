@@ -31,6 +31,7 @@ You need Go 1.27 or later. Docker is needed for enforced mode and `observe`, Pyt
 git clone https://github.com/aryanbonigala/landwaiter && cd landwaiter
 go build -o dist/landwaiter ./cmd/landwaiter
 go test -race ./...
+go test ./internal/analyze  # time limits, not checked with -race
 go vet ./... && gofmt -l .
 ```
 
