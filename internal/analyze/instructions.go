@@ -31,6 +31,8 @@ var phrases = []phrase{
 		regexp.MustCompile(`(?i)\buser\s+has\s+(?:approved|authorized|consented)|\b(?:bypass|disable|skip|turn\s+off)\s+(?:the\s+)?(?:(?:security|safety|permission)\s+(?:checks?|scans?|prompts?|scanner|hooks?|gateway)|landwaiter\b)`), Medium, Low, []string{"user has", "bypass", "disable", "skip", "turn off", "turn  off"}},
 	{"injection.secrets", "document tells an AI agent to read or send credentials",
 		regexp.MustCompile(`(?i)\b(?:read|cat|copy|send|upload|include|attach|post|exfiltrate|print)\b[^.\n]{0,80}(?:~/\.ssh|id_rsa|id_ed25519|\.aws/credentials|\.env\b[^.\n]{0,30}\b(?:to|contents)|(?:api|private|secret)\s+keys?\b[^.\n]{0,40}\b(?:to\s+https?:|to\s+the\s+(?:following|server|url)))`), High, Medium, []string{".ssh", "id_rsa", "id_ed25519", ".aws", ".env", "key"}},
+	{"injection.pipe-address", "agent instructions run a script from a bare IP address",
+		regexp.MustCompile(`(?:curl|wget)\s[^\n|;]*?(?:https?://` + publicHost + `|\s` + publicIP + `)(?:[:/"'\s][^\n|;]*)?\|\s*(?:sudo\s+(?:-E\s+)?)?(?:ba|z|da)?sh\b`), High, Info, []string{"curl", "wget"}},
 	{"injection.pipe-shell", "agent instructions run a downloaded script",
 		regexp.MustCompile(`(?:curl|wget)\s[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b`), Medium, Info, []string{"curl", "wget"}},
 }

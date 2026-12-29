@@ -134,6 +134,8 @@ var rules = []rule{
 		all: capHostInfo | capNetwork, when: onSkill, sev: High, correlated: true, fix: fixReview},
 	{id: "persist.skill", title: "a script of a skill registers a background or login task", category: "persistence",
 		all: capPersist, when: onSkill, sev: High, fix: fixReview},
+	{id: "startup.skill", title: "a script of a skill changes a start-up file of the terminal or the table of host names", category: "persistence",
+		all: capStartFile | capFileWrite, when: onSkill, sev: High, correlated: true, fix: fixReview},
 	{id: "network.address-skill", title: "a script of a skill contacts a bare IP address", category: "remote-code-execution",
 		all: capNetwork, any: capPublicIP, when: onSkill, sev: High, correlated: true, fix: fixReview},
 	{id: "exec.decoded-code-skill", title: "a script of a skill decodes data and executes text as code", category: "obfuscated-execution",

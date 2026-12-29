@@ -3,6 +3,7 @@ package analyze
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"runtime"
@@ -393,6 +394,14 @@ var reDevEval = regexp.MustCompile(`\bglobalEvalWithSourceUrl\(\w+,\s*\w+\)|\bgl
 
 // close reports whether the capabilities a rule combines occur near each other.
 func close(r rule, caps capability, hits map[capability]hit) bool {
+	if other, two := hits[capNetworkToo]; two && r.all.has(capNetwork) {
+		second := maps.Clone(hits)
+		second[capNetwork] = other
+		delete(second, capNetworkToo)
+		if close(r, caps, second) {
+			return true
+		}
+	}
 	const near = 16 << 10
 	lo, hi := -1, 0
 	need := r.all | lowest(r.any&caps)
