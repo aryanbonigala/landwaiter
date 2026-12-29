@@ -64,6 +64,9 @@ type analysis struct {
 	// Files that links with another name lead to, and that are more than a document.
 	used, agentDocs map[string]bool
 
+	skills    []string          // folders with a SKILL.md, sorted, none inside of another
+	skillFile map[string]string // files that links in those folders lead to, with the name of a link
+
 	unlike map[string][]*artifact.Entry // files that do not look like text, by name
 	node   bool                         // the name that is followed is given to something like Node.js
 	from   int                          // how many imports away from the installation its files count
@@ -73,7 +76,7 @@ type analysis struct {
 // Run inspects an opened artifact. inspected are hosts that the user listed, whose
 // downloads are inspected as well.
 func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
-	a := &analysis{ref: ref, c: c, inspected: inspected, dist: map[string]int{}, mains: map[string][]string{}, partial: map[string]bool{}, deep: map[string]bool{}, started: map[string]bool{}, notText: map[string]bool{}, others: map[string][]*artifact.Entry{}, used: map[string]bool{}, agentDocs: map[string]bool{}, files: map[string]*artifact.Entry{}, install: map[string]string{}}
+	a := &analysis{ref: ref, c: c, inspected: inspected, dist: map[string]int{}, mains: map[string][]string{}, partial: map[string]bool{}, deep: map[string]bool{}, started: map[string]bool{}, notText: map[string]bool{}, others: map[string][]*artifact.Entry{}, used: map[string]bool{}, agentDocs: map[string]bool{}, skillFile: map[string]string{}, files: map[string]*artifact.Entry{}, install: map[string]string{}}
 	long := ""
 	for i := range c.Entries {
 		e := &c.Entries[i]
@@ -92,6 +95,7 @@ func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
 		}
 	}
 	a.first()
+	a.findSkills()
 	a.links()
 	a.structure()
 	closed := a.bytecode() // before surfaces, which can drop what is not text
@@ -126,6 +130,9 @@ func (a *analysis) links() {
 		}
 		if a.files[e.Path].Link != "" {
 			a.files[e.Path] = f
+		}
+		if (isScript(e.Path, f) || isScript(f.Path, f)) && a.ofSkill(e.Path) && a.contextOf(e.Path) != ctxInert && !rePython.MatchString(a.skillFile[f.Path]) {
+			a.skillFile[f.Path] = e.Path
 		}
 		if reCode.MatchString(e.Path) && f.Data != nil {
 			f.AsText()
@@ -291,7 +298,7 @@ func (a *analysis) file(e *artifact.Entry) {
 
 // part returns an analysis for one file, with findings of its own.
 func (a *analysis) part() *analysis {
-	return &analysis{ref: a.ref, c: a.c, simple: a.simple, base: a.base, files: a.files, install: a.install, deep: a.deep, started: a.started, notText: a.notText, used: a.used, agentDocs: a.agentDocs}
+	return &analysis{ref: a.ref, c: a.c, simple: a.simple, base: a.base, files: a.files, install: a.install, deep: a.deep, started: a.started, notText: a.notText, used: a.used, agentDocs: a.agentDocs, skills: a.skills, skillFile: a.skillFile}
 }
 
 // text applies the rules to one way of reading a file.
@@ -307,6 +314,10 @@ func (a *analysis) text(e *artifact.Entry) {
 		return
 	}
 	caps, hits := scan(e.Data)
+	// Not a test, also if an installation starts it.
+	if (a.used[e.Path] || !a.inert(e.Path)) && (a.skillFile[e.Path] != "" || isScript(e.Path, e) && a.ofSkill(e.Path)) {
+		a.skillRules(e, caps)
+	}
 	for _, r := range rules {
 		deep := a.deep[e.Path]
 		// What only the closer look found to run is judged as before as well.

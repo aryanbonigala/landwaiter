@@ -2,7 +2,24 @@
 
 The first section is about the current rules. The sections after it were measured with earlier ones and are kept as they were.
 
-## Current rules, 28 December 2026
+## Current rules, 29 December 2026
+
+**v0.1.13** (rule set `2026.12.29-1`) judges the scripts of skills more strictly and stops fewer ordinary instructions. For the first time I scanned skills:
+
+| | v0.1.12 | v0.1.13 |
+|---|---|---|
+| **kept aside: harmful skills stopped, of 839** | 5 (0.6 %) | 9 (1.1 %) |
+| **kept aside: ordinary skills stopped, of 5,225** | 60 (1.1 %) | 52 (1.0 %) |
+| used to choose the rules: harmful, of 6,666 | 669 (10.0 %) | 1,772 (26.6 %) |
+| used to choose the rules: ordinary, of 4,607 | 46 (1.0 %) | 26 (0.6 %) |
+
+I scanned the skills kept aside once, after the rules were final. They show that the rules help much less against harmful skills of a kind they were not made with. It also depends on the collection: 1,764 of the 1,772 are from two large ones (SRC001 and SRC010, 6,209 skills). Of the 457 from the other six, v0.1.13 stops 8. So do not expect landwaiter to find most harmful skills. The 90 from SRC012 are single text files without the name `SKILL.md`, so landwaiter does not even see them as skills. All 9 are among the other 749.
+
+Two changes are mixed in the numbers for ordinary skills. Of those kept aside, the new rules for scripts stop 21 more (0.4 %), and the milder judgement of phrases lets 29 more pass. 13 of the 21 have a script that names a place for background or login tasks, for example to send a daily report.
+
+The harmful ones are from [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench), and the 839 kept aside are its sources SRC009, SRC011 and SRC012. Its labels are not always right: it also contains some harmless skills. The ordinary ones are from GitHub repositories with a skill topic and more than 50 stars, at most 25 from each, and no owner is in both halves. Some of them are not harmless either, such as test cases for scanners and attack handbooks. More than two in five of the 4,894 harmful ones that pass in the larger set contain no script, only instructions, and landwaiter cannot tell whether an instruction is a good one.
+
+Of the 747 popular repositories, v0.1.13 stops 24 and v0.1.12 32: 9 pass now, and one more needs a review. The other measurements for v0.1.10 below gave the same results again.
 
 **v0.1.12** (rule set `2026.12.28-2`) finds more of what an install script starts. To find out which file an install script loads, I built packages with files of similar names, put a harmful one where Node.js looks, and asked Node.js which one that is. v0.1.11 missed it in 1,238 of 4,065 packages, v0.1.12 in none of 6,416. These packages are made to be difficult, and none of the malware samples used this. I ran the measurements for v0.1.10 below again, with the same results.
 

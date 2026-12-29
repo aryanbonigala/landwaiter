@@ -3,6 +3,7 @@ package analyze
 const (
 	onInstall = 1 << iota
 	onImport
+	onSkill // a script in the folder of a SKILL.md, which an agent runs
 )
 
 type rule struct {
@@ -127,4 +128,16 @@ var rules = []rule{
 		all: capScrambled, when: onImport | onInstall, sev: High, fix: fixReview},
 	{id: "token.install", title: "code that runs during installation reads an access token and uses the network", category: "credential-access",
 		all: capSecretEnv | capNetwork, when: onInstall, sev: High, correlated: true, fix: fixReview},
+	// Scripts of a skill may well call a service with its key or start a program. These
+	// are what I hardly saw in ordinary ones.
+	{id: "beacon.skill", title: "a script of a skill reports host or user details over the network", category: "undisclosed-telemetry",
+		all: capHostInfo | capNetwork, when: onSkill, sev: High, correlated: true, fix: fixReview},
+	{id: "persist.skill", title: "a script of a skill registers a background or login task", category: "persistence",
+		all: capPersist, when: onSkill, sev: High, fix: fixReview},
+	{id: "network.address-skill", title: "a script of a skill contacts a bare IP address", category: "remote-code-execution",
+		all: capNetwork, any: capPublicIP, when: onSkill, sev: High, correlated: true, fix: fixReview},
+	{id: "exec.decoded-code-skill", title: "a script of a skill decodes data and executes text as code", category: "obfuscated-execution",
+		all: capDecode | capDynamicCode, when: onSkill, sev: High, correlated: true, fix: fixReview},
+	{id: "exec.decrypted-skill", title: "a script of a skill decrypts something and can run code or use the network", category: "obfuscation",
+		all: capDecrypt, any: capNetwork | capExec | capDynamicCode, when: onSkill, sev: High, correlated: true, fix: fixReview},
 }

@@ -52,6 +52,7 @@ type Entry struct {
 	Exec   bool
 	Link   string // symlink or hardlink target, if any
 	Target string // path of the file that the link leads to, if it is in the archive
+	Folder string // where the link leads to if that is no file in the archive
 	// Data is nil when the content was not retained; see Contents.Notes.
 	Data []byte
 	// Binary is true for content that does not look like text. What it looks like
@@ -206,6 +207,7 @@ func (c *Contents) resolveLinks(work int) {
 	if len(links) == 0 {
 		return
 	}
+	names := map[string]string{}
 	folders := map[string]bool{} // whether the way there has a link
 	for i := range c.Entries {
 		e := &c.Entries[i]
@@ -231,7 +233,14 @@ func (c *Contents) resolveLinks(work int) {
 			}
 			continue
 		}
-		t := files[follow(e.Path, links, &work)]
+		to := follow(e.Path, links, &work)
+		t := files[to]
+		if t == nil && to != "" {
+			if names[to] == "" {
+				names[to] = to
+			}
+			e.Folder = names[to] // many links can lead to one long name
+		}
 		if t == nil || t.Nested != e.Nested {
 			continue
 		}

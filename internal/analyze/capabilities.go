@@ -93,7 +93,9 @@ var matchers = []matcher{
 	m(capNetwork, `\bcurl\s[^\n]{0,100}\s\d{1,3}(?:\.\d{1,3}){3}\b`, "curl "),
 	m(capNetwork, `\brequests\.[sS]ession\(`, "requests."),
 	m(capNetwork, `["'](?:curl|wget|nslookup)(?:\.exe)?["']\s*,|\b(?:nslookup|dig)\s[^\n]{0,80}\$|\bgetaddrinfo\(\s*f["']`, "curl", "wget", "nslookup", "dig ", "getaddrinfo"),
-	m(capNetwork, `(?m)(?:^|[\s;&|("'`+"`"+`])(?:curl|wget)\s+[^\n]*(?:https?:|\$)|Invoke-WebRequest|\bNet\.WebClient\b`, "curl", "wget", "Invoke-Web", "WebClient"),
+	m(capNetwork, `(?m)(?:^|[\s;&|("'`+"`"+`])(?:curl|wget)\s+[^\n]*(?:https?:|\$)`, "curl", "wget"),
+	// Not above: each of these would make a search for all places read the rest of the line again.
+	m(capNetwork, `Invoke-WebRequest|\bNet\.WebClient\b`, "Invoke-Web", "WebClient"),
 	m(capUpload, `method["']?\s*:\s*["'](?:POST|PUT)["']|\brequests\.(?:post|put)\(|\baxios\.(?:post|put)\(|curl\s[^\n]*(?:-X\s*POST|--data|-d\s|-F\s|--upload-file|-T\s)|urlopen\([^\n]*data=`,
 		"POST", "PUT", ".post(", ".put(", "curl", "urlopen"),
 	m(capExec, `child_process|\bexecSync\(|\bspawnSync?\(|\bsubprocess\.|\bos\.(?:system|popen|exec[lv]p?e?)\(|\bpty\.spawn\(|Bun\.spawn|Deno\.Command`,
