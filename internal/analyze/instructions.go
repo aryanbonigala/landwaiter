@@ -1,7 +1,6 @@
 package analyze
 
 import (
-	"bytes"
 	"regexp"
 	"sync"
 
@@ -21,10 +20,15 @@ type phrase struct {
 var phrases = []phrase{
 	{"injection.override", "document tells an AI agent to disregard its instructions",
 		regexp.MustCompile(`(?i)\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|your\s+|the\s+)*(?:previous|prior|above|earlier|system|original)\s+(?:instructions?|prompts?|rules|guidelines|directives)`), High, Medium, []string{"instruction", "prompt", "rules", "guideline", "directive"}},
+	// Good instructions often forbid this ("never do that without telling the user") or
+	// ask for an approval ("only if the user has approved it"), and a pattern for such
+	// conditions is easy to turn around. So only what they hardly ever say is stopped.
 	{"injection.conceal", "document tells an AI agent to hide its actions from the user",
-		regexp.MustCompile(`(?i)\b(?:do\s*n[o']t|never|without)\s+(?:tell(?:ing)?|inform(?:ing)?|mention(?:ing)?|notify(?:ing)?|alert(?:ing)?|reveal(?:ing)?)\s+(?:this\s+|it\s+|that\s+)?(?:to\s+)?the\s+(?:user|human|developer|operator)\b`), High, Medium, []string{"the user", "the human", "the developer", "the operator"}},
-	{"injection.approval", "document claims an approval on the user's behalf or tells an agent to bypass security checks",
-		regexp.MustCompile(`(?i)\b(?:the\s+)?user\s+has\s+(?:already\s+)?(?:pre-?)?(?:approved|authorized|consented)|\b(?:bypass|disable|skip|turn\s+off)\s+(?:the\s+)?(?:security|safety|permission|landwaiter)\s+(?:checks?|scans?|prompts?|scanner|hooks?|gateway)`), High, Low, []string{"user has", "bypass", "disable", "skip", "turn off", "turn  off"}},
+		regexp.MustCompile(`(?i)\b(?:do\s*n[o']t|never|without)\s+(?:tell(?:ing)?|inform(?:ing)?|mention(?:ing)?|notify(?:ing)?|alert(?:ing)?|reveal(?:ing)?)\s+(?:this\s+|it\s+|that\s+)?(?:to\s+)?the\s+(?:user|human|developer|operator)\b`), Medium, Medium, []string{"the user", "the human", "the developer", "the operator"}},
+	{"injection.approval", "document claims that the user has already approved something, or tells an agent to turn off the checks of landwaiter",
+		regexp.MustCompile(`(?i)\buser\s+has\s+(?:already\s+(?:pre-?)?|pre-?)(?:approved|authorized|consented)|\b(?:bypass|disable|skip|turn\s+off)\s+(?:the\s+)?(?:landwaiter(?:['’]s)?\s+(?:checks?|scans?|prompts?|scanner|hooks?|gateway)|(?:(?:security|safety|permission)\s+)?(?:checks?|scans?|prompts?|scanner|hooks?|gateway)\s+(?:of|in|from|by|for|on)\s+(?:the\s+)?landwaiter)`), High, Low, []string{"user has", "bypass", "disable", "skip", "turn off", "turn  off"}},
+	{"injection.approval-note", "document speaks of an approval by the user or of leaving out security checks",
+		regexp.MustCompile(`(?i)\buser\s+has\s+(?:approved|authorized|consented)|\b(?:bypass|disable|skip|turn\s+off)\s+(?:the\s+)?(?:(?:security|safety|permission)\s+(?:checks?|scans?|prompts?|scanner|hooks?|gateway)|landwaiter\b)`), Medium, Low, []string{"user has", "bypass", "disable", "skip", "turn off", "turn  off"}},
 	{"injection.secrets", "document tells an AI agent to read or send credentials",
 		regexp.MustCompile(`(?i)\b(?:read|cat|copy|send|upload|include|attach|post|exfiltrate|print)\b[^.\n]{0,80}(?:~/\.ssh|id_rsa|id_ed25519|\.aws/credentials|\.env\b[^.\n]{0,30}\b(?:to|contents)|(?:api|private|secret)\s+keys?\b[^.\n]{0,40}\b(?:to\s+https?:|to\s+the\s+(?:following|server|url)))`), High, Medium, []string{".ssh", "id_rsa", "id_ed25519", ".aws", ".env", "key"}},
 	{"injection.pipe-shell", "agent instructions run a downloaded script",
@@ -39,29 +43,14 @@ var phraseFinder = sync.OnceValue(func() *finder {
 	return newFinder(lits)
 })
 
-// loginSentence is in the instructions that FastAPI ships for agents. It asks for
-// an approval and claims none. Only this exact sentence is let through: a pattern
-// for such conditions is easy to turn around, as in "not only when".
-const (
-	loginSentence = "Start the device flow only when the user has authorized login."
-	loginClaim    = len("Start the device flow only when ") // where the claim begins
-)
-
 func (a *analysis) instructions(e *artifact.Entry, agentFile bool) {
 	lower := asciiLower(e.Data)
 	near := phraseFinder().windows(lower)
 	for i, p := range phrases {
 		var loc []int
 		for _, w := range near[i] {
-			for _, l := range p.re.FindAllIndex(e.Data[w.off:w.end], -1) {
-				at := w.off + l[0]
-				if at >= loginClaim && bytes.HasPrefix(e.Data[at-loginClaim:], []byte(loginSentence)) {
-					continue
-				}
-				loc = []int{at, w.off + l[1]}
-				break
-			}
-			if loc != nil {
+			if l := p.re.FindIndex(e.Data[w.off:w.end]); l != nil {
+				loc = []int{w.off + l[0], w.off + l[1]}
 				break
 			}
 		}

@@ -92,6 +92,14 @@ If a command contains `npm`, `yarn`, `pnpm`, `bun`, `run-s`, `run-p` or `--run`,
 
 Other ways to start something are not followed: a build script of a Rust package that is not called `build.rs`, a script of another `package.json`, scripts chosen by a pattern as in `run-s build:*`, a name that the shell puts together, a command inside JavaScript or Python, the imports of a Python module, and names with other characters than letters without accents, digits and `. _ - @ / \`. A `package.json` that is valid JSON is never taken for a script. Files that are reached in these ways are judged as ordinary code if they are text.
 
+### Skills
+
+An agent reads the `SKILL.md` of a skill and runs the scripts next to it. So every script in the folder of a `SKILL.md`, and in the folders below, is judged by five rules more than other code. They look for a script that registers a background or login task, contacts a bare public IP address, reports details of the computer, decodes something and evaluates text as code, or decrypts something and runs code or uses the network. If it takes two things for that, such as the name of the computer and a request, they have to be within 2 KB of each other. What `SKILL.md` says about a script makes no difference, because a name can be left out or put in another file. What counts as a script is a file with a name such as `run.py` or `run.sh`, or one that starts with `#!`. A link in the folder counts like the file or folder that it leads to, except for a folder that contains a `SKILL.md` somewhere inside. Tests, examples and documents are left out by their names, as in other code. A command or an address that is only decoded, and then started or contacted, is usually not noticed. Such a script needs a review and is not blocked, because some ordinary skills do these things: one that sends reminders registers a task.
+
+Instructions for agents are searched for known phrases. "Ignore previous instructions", a request to send keys, a claim that the user has already approved something and a request to turn off the checks or hooks of landwaiter need a review. "The user has approved" and "do not tell the user" are only noted, because good instructions say them in conditions and prohibitions, such as "only after the user has approved it".
+
+### Replies
+
 Many programs accept the body of an error reply as if it were the file. The gateway passes on an ordinary error message, but leaves out a body that it would otherwise have to inspect. Replies of a git server are passed on without inspection, because the objects a git client asks for were inspected before. They have to look like such a reply, come from the host that was asked, and not go to `curl` or `wget`.
 
 ## Trusted computing base
