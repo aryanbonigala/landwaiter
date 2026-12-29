@@ -106,6 +106,12 @@ func literal(w *syntax.Word) string {
 }
 
 func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, depth int) {
+	// sudo -u root landwaiter stop: which options take a value does not matter here.
+	if len(args) > 0 && slices.Contains([]string{"sudo", "doas"}, path.Base(args[0])) {
+		if i := slices.IndexFunc(args, func(a string) bool { return path.Base(a) == "landwaiter" }); i > 0 {
+			judgeCall(r, args[i:], trusted, depth)
+		}
+	}
 	args = unwrap(r, args)
 	if len(args) == 0 {
 		return
@@ -140,6 +146,12 @@ func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, d
 		switch sub {
 		case "approve", "revoke", "stop", "init", "policy", "serve", "start", "update":
 			r.raise(human, "Only the user may change what landwaiter permits.")
+		case "exec", "run":
+			for _, from := range []string{sub, "--"} { // the first -- can belong to the command
+				if i := slices.Index(rest, from); i >= 0 && depth < 4 {
+					judgeCall(r, rest[i+1:], trusted, depth+1)
+				}
+			}
 		}
 	case "curl", "wget":
 		r.acquires = true

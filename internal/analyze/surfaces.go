@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/aryanbonigala/landwaiter/internal/artifact"
 )
@@ -24,12 +25,15 @@ func (a *analysis) surfaces() {
 	seen := map[string]bool{}
 	files := 0
 	for i := range a.c.Entries {
-		if !a.c.Entries[i].Aside {
+		if !a.c.Entries[i].Aside && len(a.c.Entries[i].Path) <= maxPath {
 			files++
 		}
 	}
 	for i := range a.c.Entries {
 		e := &a.c.Entries[i]
+		if len(e.Path) > maxPath {
+			continue
+		}
 		p := e.Path
 		if e.Target != "" && a.files[p] != nil {
 			e = a.files[p]
@@ -66,6 +70,13 @@ func (a *analysis) surfaces() {
 	for _, read := range a.last {
 		read()
 	}
+	// "npm run build" often names the source of the whole program for a compiler. After
+	// everything else, so that it changes nothing about what runs more directly.
+	a.from = maxImports + 1
+	for _, read := range a.startedLast {
+		read()
+	}
+	a.from = 0
 }
 
 // Python only reads .pth files next to the packages. Elsewhere the ending is
@@ -157,8 +168,8 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 		}
 	}
 	// These are run as JavaScript later, whatever they look like.
-	started := append(slices.Collect(maps.Values(field(man, "bin"))), man["main"], man["bin"])
-	for _, s := range started {
+	programs := append(slices.Collect(maps.Values(field(man, "bin"))), man["main"], man["bin"])
+	for _, s := range programs {
 		if name, _ := s.(string); name != "" {
 			if !a.afford(len(dir) + len(name)) {
 				return
@@ -175,13 +186,37 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 	if a.ref.Kind == artifact.Git {
 		hooks = append(hooks, "prepare", "preprepare", "postprepare")
 	}
+	byItself := len(hooks) // the others are started by these
+	seen := map[string]bool{}
 	for _, h := range hooks {
+		seen[h] = true
+	}
+	for i := 0; i < len(hooks); i++ { // grows by the scripts that these start
+		h := hooks[i]
 		cmd, _ := scripts[h].(string)
 		if cmd == "" {
 			continue
 		}
+		if !a.simple {
+			if i >= byItself {
+				a.work += maxWork / 1000 // each is reported, and no package needs that many
+			}
+			if !a.afford(min(maxPath, len(h)+len(cmd)/64)) {
+				return
+			}
+			for _, name := range starts(cmd, scripts) {
+				if !seen[name] {
+					seen[name] = true
+					hooks = append(hooks, name)
+				}
+			}
+		}
 		sev := Info
-		if caps, _ := scan([]byte(cmd)); caps.any(capNetwork | capPipeShell | capDecodeExec) {
+		plain := cmd
+		if i >= byItself && !reAxios.MatchString(cmd) { // a name such as build:axios is no download
+			plain = strings.ReplaceAll(cmd, "axios", "")
+		}
+		if caps, _ := scan([]byte(plain)); caps.any(capNetwork | capPipeShell | capDecodeExec) {
 			sev = High
 		}
 		a.add(Finding{Rule: "npm.lifecycle", Title: "package runs its own script during installation", Category: "install-script",
@@ -192,10 +227,14 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 				Severity: High, Confidence: Structural, Basis: "observed", Path: p, Excerpt: h + ": " + cmd, Fix: fixReview})
 		}
 		// The command itself is install-time code.
-		a.files[p+"#"+h] = &artifact.Entry{Path: p + "#" + h, Data: []byte(cmd)}
-		a.install[p+"#"+h] = h
-		a.file(a.files[p+"#"+h])
-		a.follow(dir, cmd, h)
+		e := &artifact.Entry{Path: p + "#" + h, Data: []byte(cmd)} // not in files, where one can have this name
+		a.install[e.Path] = h
+		a.file(e)
+		if i < byItself {
+			a.follow(dir, cmd, h)
+		} else {
+			a.startedLast = append(a.startedLast, func() { a.follow(dir, cmd, h) })
+		}
 	}
 	if _, ok := a.files[dir+"binding.gyp"]; ok && a.ref.Kind == artifact.NPM {
 		if _, has := scripts["install"]; !has {
@@ -206,6 +245,35 @@ func (a *analysis) npm(p, dir string, e *artifact.Entry) {
 		}
 	}
 }
+
+// starts returns the scripts of a package that a command may start, as in "npm run
+// build", with those that npm runs before and after. A command can be written in many
+// ways, so every word in it that is the name of a script counts.
+func starts(cmd string, scripts map[string]any) (names []string) {
+	if !reStarts.MatchString(cmd) {
+		return nil
+	}
+	seen := map[string]bool{}
+	add := func(name string) {
+		if _, ok := scripts[name].(string); ok && !seen[name] {
+			seen[name] = true
+			names = append(names, "pre"+name, name, "post"+name)
+		}
+	}
+	for _, w := range strings.FieldsFunc(cmd, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("\"'<>\\;&|()`=,{}", r) }) {
+		add(w)
+		switch w {
+		case "t", "tst", "it", "install-test", "cit", "clean-install-test":
+			add("test")
+		case "restart":
+			add("stop")
+			add("start")
+		}
+	}
+	return names
+}
+
+var reStarts = regexp.MustCompile(`\b(?:npm|pnpm|yarn|yarnpkg|bun|run-[sp])\b|npm_execpath|--run\b`)
 
 var (
 	// Only as a command. The script of yarn mentions "npm install -g" in a comment.
@@ -238,6 +306,57 @@ func (a *analysis) foreign(dep string) bool {
 }
 
 var reLocalImport = regexp.MustCompile(`(?:require\(|from\s+|import\s*\(?\s*)["'](\.{1,2}/[^"'\n]+)["']`)
+
+// reImport also finds a folder, as in require('..').
+var reImport = regexp.MustCompile(`(?:require\(|from\s+|import\s*\(?\s*)["'](\.{1,2}(?:/[^"'\n]*)?)["']`)
+
+// inFolder returns the files that Node.js looks for if a name is no file, in its
+// order: what the main field of the package.json there names, and index.js.
+func (a *analysis) inFolder(p string, byMain bool) (names []string, ok bool) {
+	if !byMain && (p == "" || p == ".") {
+		return nil, true // "git add ." says nothing about index.js
+	}
+	if e := a.files[path.Join(p, "package.json")]; e != nil && !a.simple && byMain {
+		if a.from == 0 {
+			a.unread(e, "says which file of its folder runs")
+		}
+		list, known := a.mains[e.Path]
+		if !known {
+			for _, e := range append(a.others[e.Path], e) {
+				if !a.again(e) {
+					return nil, false
+				}
+				var m map[string]any
+				err := readJSON(bytes.TrimPrefix(e.Text(), []byte("\ufeff")), &m)
+				if main, ok := m["main"].(string); err == nil && ok {
+					list = append(list, main)
+				} else {
+					// Node.js may read a file differently that has it twice, or something at the end.
+					for _, m := range reMain.FindAllSubmatch(e.Data, -1) {
+						var main string
+						if json.Unmarshal(m[1], &main) == nil && !slices.Contains(list[max(0, len(list)-8):], main) {
+							list = append(list, main)
+						}
+					}
+				}
+			}
+			a.mains[e.Path] = list
+		}
+		for _, main := range list {
+			if main == "" || len(main) > maxPath {
+				continue // no name of a file
+			}
+			if !a.afford(len(p) + 1 + len(main)) {
+				return nil, false
+			}
+			m := path.Join(p, main)
+			names = append(names, m, m+".js", m+"/index.js")
+		}
+	}
+	return append(names, path.Join(p, "index.js")), true
+}
+
+var reMain = regexp.MustCompile(`"main"\s*:\s*("(?:[^"\\\n]|\\.)*")`)
 
 // Following what installation runs has a budget, counted in bytes of the names
 // involved. Real packages need far less. Beyond it the analysis is incomplete, so
@@ -274,8 +393,51 @@ func (a *analysis) follow(dir, cmd, why string) {
 	a.followNames(dirs, cmd, why)
 }
 
+var reAxios = regexp.MustCompile(`axios\s*(?:\(|\.\w+\s*\()|["']axios\\?["']`)
+
+// reNode finds the programs that run the main file of a folder, as "node ." does.
+var reNode = regexp.MustCompile(`(?i)\b(?:node|nodejs|bun|deno|electron|tsx|ts-node|nodemon)(?:\.exe)?(?:["'\s]|$)|node_execpath`)
+
+var (
+	// rePart is one of the commands in a line. What is in quotes belongs together.
+	rePart = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|[^;&|\n])+`)
+	// reInstall is one that only installs, also if it is bun that does it.
+	reInstall = regexp.MustCompile(`^\s*(?:\w+=[\w.-]*\s+)*(?:npm|pnpm|yarn|bun)(?:\s+--(?:prefix|cwd|dir)[\s=]+\S+)?\s+(?:install|i|ci|add)(?:\s|$)`)
+	// reBunRun starts a script by its name. The folder it says is not what runs.
+	reBunRun = regexp.MustCompile(`^\s*(?:\w+=[\w.-]*\s+)*bun\s(?:.*\s)?run\s+[\w:-]+(?:\s|$)`)
+	reBunIn  = regexp.MustCompile(`\s--(?:cwd|filter)[\s=]+\S+`)
+)
+
+// mainOf returns the words of a command that Node.js or a similar program gets, which
+// runs the main file of a folder. In "cd server && node ../setup.js", server is none.
+func mainOf(cmd string) map[string]bool {
+	words := map[string]bool{}
+	for _, part := range rePart.FindAllString(strings.ReplaceAll(cmd, "\\\n", " "), -1) {
+		if reInstall.MatchString(part) || !reNode.MatchString(part) {
+			continue
+		}
+		if reBunRun.MatchString(part) {
+			part = reBunIn.ReplaceAllString(part, " ")
+		}
+		for _, tok := range reScriptPath.FindAllString(part, -1) {
+			words[tok] = true
+		}
+	}
+	return words
+}
+
+// imports returns what JavaScript in a command imports, as in node -e "require('./x')".
+func imports(cmd string) (names []string) {
+	cmd = strings.ReplaceAll(cmd, "\\", "")
+	for _, m := range reImport.FindAllStringSubmatchIndex(cmd, -1) {
+		names = append(names, cmd[m[2]:m[3]])
+	}
+	return unique(names)
+}
+
 func (a *analysis) followNames(dirs []string, cmd, why string) {
 	toks := unique(reScriptPath.FindAllString(cmd, -1))
+	node, byMain := reNode.MatchString(cmd), mainOf(cmd)
 	if a.unlike == nil {
 		a.unlike = map[string][]*artifact.Entry{}
 		for i := range a.c.Entries {
@@ -292,7 +454,19 @@ func (a *analysis) followNames(dirs []string, cmd, why string) {
 			if len(tok) > maxPath {
 				continue // data in the command, no name of a file
 			}
+			a.node = byMain[tok]
 			if !a.afford(len(d)+1+len(tok)) || !a.mark(path.Join(d, tok), why) {
+				return
+			}
+		}
+	}
+	a.node = node
+	for _, name := range imports(cmd) {
+		if len(name) > maxPath {
+			continue
+		}
+		for _, d := range dirs {
+			if !a.afford(len(d)+1+len(name)) || !a.mark(path.Join(d, name), why) {
 				return
 			}
 		}
@@ -331,20 +505,26 @@ const maxImports = 4
 // mark notes that p runs, and what it imports. It returns false if that is too
 // much work.
 func (a *analysis) mark(p, why string) bool {
-	ok := a.visit(p, why, 0)
+	ok := a.visit(p, why, a.from, a.node)
 	for ok && len(a.later) > 0 {
 		p, a.later = a.later[len(a.later)-1], a.later[:len(a.later)-1]
-		ok = a.visit(p, why, maxImports+1)
+		ok = a.visit(p, why, maxImports+1, true)
 	}
 	return ok
 }
 
-func (a *analysis) visit(p, why string, imports int) bool {
+func (a *analysis) visit(p, why string, imports int, byMain bool) bool {
 	if !a.afford(len(p)) {
 		return false
 	}
 	deep := imports > maxImports
-	for _, cand := range []string{p, p + ".js", p + ".cjs", p + ".mjs", p + "/index.js", p + ".sh"} {
+	// Tools do not agree on which of these files runs, and some leave out files that
+	// others unpack. So nothing ends the search: every file that could run counts.
+	names, ok := a.inFolder(p, byMain)
+	if !ok {
+		return false
+	}
+	for _, cand := range append([]string{p, p + ".js", p + ".cjs", p + ".mjs", p + ".sh"}, names...) {
 		e := a.files[cand]
 		if e == nil {
 			continue
@@ -360,9 +540,15 @@ func (a *analysis) visit(p, why string, imports int) bool {
 			a.dist[e.Path] = 0
 			continue
 		}
+		if a.from > 0 && a.install[e.Path] == "" {
+			a.started[e.Path] = true
+			if e.Binary && !slices.ContainsFunc(a.others[e.Path], func(o *artifact.Entry) bool { return !o.Binary }) {
+				a.notText[e.Path] = true
+			}
+		}
 		known := a.install[e.Path] != "" && !a.deep[e.Path]
 		a.dist[e.Path] = imports
-		if path.Ext(e.Path) != ".json" { // a program imports it as data
+		if path.Ext(e.Path) != ".json" && a.from == 0 { // a program imports it as data, a compiler reads it
 			a.unread(e, why)
 		}
 		if e.Data == nil {
@@ -372,29 +558,32 @@ func (a *analysis) visit(p, why string, imports int) bool {
 		e.AsText() // whatever it looks like, it may be run as a script
 		a.install[e.Path], a.deep[e.Path] = why, deep && !known
 		dir := path.Dir(e.Path) // Node.js goes by the real place of a file
-		for _, t := range e.Texts() {
+		texts := e.Texts()
+		for _, e := range a.others[e.Path] {
+			e.AsText()
+			texts = append(texts, e.Texts()...)
+		}
+		for _, t := range texts {
 			// One at a time: a list for each of the files on the way would take much memory.
-			for m := reLocalImport.FindSubmatchIndex(t); m != nil; m = reLocalImport.FindSubmatchIndex(t) {
+			for m := reImport.FindSubmatchIndex(t); m != nil; m = reImport.FindSubmatchIndex(t) {
 				name := string(t[m[2]:m[3]])
 				t = t[m[1]:]
 				if !a.afford(len(dir) + 1 + len(name)) {
 					return false
 				}
-				if next := path.Join(dir, name); imports >= maxImports {
+				next := path.Join(dir, name)
+				if imports >= maxImports {
 					a.later = append(a.later, next)
-				} else if !a.visit(next, why, imports+1) {
+				} else if !a.visit(next, why, imports+1, true) {
 					return false
 				}
 			}
 		}
-		if e.Path == cand && e.Link == "" {
-			return true
-		} // npm leaves out links, so the next name may be the one that runs
 	}
 	return true
 }
 
-// again takes the work for reading a file under another name from the budget. A few
+// again takes the work for reading a file once more from the budget. A few
 // bytes make a link to a large file, so there can be many.
 func (a *analysis) again(e *artifact.Entry) bool {
 	if a.work += len(e.Data); a.work > maxWork {
@@ -434,6 +623,7 @@ func (a *analysis) imported(p, why string) {
 	}
 	if a.afford(len(p)) && f != nil {
 		a.unread(f, why)
+		f.AsText() // as in visit
 		a.runs(f.Path, why)
 	}
 }

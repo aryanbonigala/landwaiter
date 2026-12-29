@@ -4,6 +4,8 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 28 December 2026
 
+**v0.1.12** (rule set `2026.12.28-2`) finds more of what an install script starts. To find out which file an install script loads, I built packages with files of similar names, put a harmful one where Node.js looks, and asked Node.js which one that is. v0.1.11 missed it in 1,238 of 4,065 packages, v0.1.12 in none of 6,416. These packages are made to be difficult, and none of the malware samples used this. I ran the measurements for v0.1.10 below again, with the same results.
+
 **v0.1.11** (rule set `2026.12.28-1`) adds a check for compiled Python files that replace their source. I ran the measurements for v0.1.10 below again, with the same results. The check gave no false alarm on 1,906 files that Python 3.11, 3.13 and 3.14 compiled from their own standard libraries. I have no figure for how much malware it finds, because the samples contain almost none of this kind.
 
 **v0.1.10** (rule set `2026.12.27-1`) corrects false alarms. For the first time I scanned Rust packages: the 1,000 most used on crates.io. Earlier versions blocked two of them, `idna` and `aws-sdk-s3`, because of test files that contain invisible characters. Many Rust projects need `idna`. v0.1.10 stops none of the 1,000, but I corrected the rule with these two, so this is not an independent measurement. It stops the same 667 of 771 malware samples and the same 2 of 1,186 popular npm and Python packages as v0.1.9. I also scanned 747 popular GitHub repositories as an agent would clone them. Both versions stop the same 32.

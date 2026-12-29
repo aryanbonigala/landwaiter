@@ -44,44 +44,73 @@ type analysis struct {
 	files   map[string]*artifact.Entry
 	install map[string]string // path -> why it runs automatically
 
-	inspected []string          // hosts that the user listed
-	simple    bool              // see first
-	base      map[string]string // install, as first found it
-	dist      map[string]int    // how many imports away from a command a file was found
-	last      []func()          // to be read after everything else
-	lenient   bool              // do not report files that are too large
-	partial   map[string]bool   // files reported by unread
-	deep      map[string]bool   // files that an installation reaches after many imports
-	later     []string          // to be followed as such
+	inspected   []string            // hosts that the user listed
+	simple      bool                // see first
+	base        map[string]string   // install, as first found it
+	dist        map[string]int      // how many imports away from a command a file was found
+	last        []func()            // to be read after everything else
+	startedLast []func()            // and after that, the files that started scripts name
+	lenient     bool                // do not report files that are too large
+	partial     map[string]bool     // files reported by unread
+	deep        map[string]bool     // files that an installation reaches after many imports
+	started     map[string]bool     // files that only a script reaches that another one starts
+	notText     map[string]bool     // those of them that do not look like text
+	later       []string            // to be followed as such
+	mains       map[string][]string // the main fields of each package.json that is imported
+
+	// More files with a path that is in files. Some tools unpack one, some the other.
+	others map[string][]*artifact.Entry
 
 	// Files that links with another name lead to, and that are more than a document.
 	used, agentDocs map[string]bool
 
 	unlike map[string][]*artifact.Entry // files that do not look like text, by name
+	node   bool                         // the name that is followed is given to something like Node.js
+	from   int                          // how many imports away from the installation its files count
 	work   int                          // spent on following what installation runs
 }
 
 // Run inspects an opened artifact. inspected are hosts that the user listed, whose
 // downloads are inspected as well.
 func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
-	a := &analysis{ref: ref, c: c, inspected: inspected, dist: map[string]int{}, partial: map[string]bool{}, deep: map[string]bool{}, used: map[string]bool{}, agentDocs: map[string]bool{}, files: map[string]*artifact.Entry{}, install: map[string]string{}}
+	a := &analysis{ref: ref, c: c, inspected: inspected, dist: map[string]int{}, mains: map[string][]string{}, partial: map[string]bool{}, deep: map[string]bool{}, started: map[string]bool{}, notText: map[string]bool{}, others: map[string][]*artifact.Entry{}, used: map[string]bool{}, agentDocs: map[string]bool{}, files: map[string]*artifact.Entry{}, install: map[string]string{}}
+	long := ""
 	for i := range c.Entries {
 		e := &c.Entries[i]
-		if old := a.files[e.Path]; e.Link == "" || old == nil || old.Link != "" { // npm leaves out links
+		if len(e.Path) > maxPath {
+			// No system unpacks it, and names of any length would make every step slow.
+			// Its content is still scanned.
+			long = "long-name: " + Clean(e.Path, 120)
+			continue
+		}
+		old := a.files[e.Path]
+		if old != nil && old.Link == "" && e.Link == "" {
+			a.others[e.Path] = append(a.others[e.Path], old)
+		}
+		if e.Link == "" || old == nil || old.Link != "" { // npm leaves out links
 			a.files[e.Path] = e
 		}
 	}
 	a.first()
 	a.links()
 	a.structure()
-	a.bytecode() // before surfaces, which can drop what is not text
+	closed := a.bytecode() // before surfaces, which can drop what is not text
 	a.surfaces()
+	for _, e := range closed {
+		if !e.Exec || !e.Binary { // else it is counted as a program
+			a.res.Coverage.Binaries++
+		}
+	}
 	a.scanAll()
 	a.res.Findings = unrepeated(a.res.Findings)
 	a.res.RunsOnInstall = len(a.install) > 0
 	a.res.Coverage.Files, a.res.Coverage.Inspected = c.Files, c.Inspected
 	for _, g := range c.Gaps {
 		a.res.Coverage.Gaps = append(a.res.Coverage.Gaps, g.Code+": "+Clean(g.Path, 120))
+	}
+	if long != "" {
+		a.res.Incomplete = true
+		a.res.Coverage.Gaps = append(a.res.Coverage.Gaps, long)
 	}
 	return a.res
 }
@@ -92,7 +121,7 @@ func (a *analysis) links() {
 	for i := range a.c.Entries {
 		e := &a.c.Entries[i]
 		f := a.files[e.Target]
-		if e.Target == "" || f == nil || f.Link != "" {
+		if e.Target == "" || f == nil || f.Link != "" || len(e.Path) > maxPath {
 			continue
 		}
 		if a.files[e.Path].Link != "" {
@@ -230,6 +259,12 @@ func (a *analysis) inert(p string) bool {
 	return reDocExt.MatchString(rel) || reInert.MatchString(rel)
 }
 
+// aside reports whether a file only counts for critical findings: a test, a document,
+// data or a file that is not text, which nothing but a started script names.
+func (a *analysis) aside(p string) bool {
+	return a.started[p] && !a.used[p] && (a.notText[p] || a.inert(p))
+}
+
 func (a *analysis) file(e *artifact.Entry) {
 	if e.Binary {
 		if e.Exec {
@@ -256,7 +291,7 @@ func (a *analysis) file(e *artifact.Entry) {
 
 // part returns an analysis for one file, with findings of its own.
 func (a *analysis) part() *analysis {
-	return &analysis{ref: a.ref, c: a.c, simple: a.simple, base: a.base, files: a.files, install: a.install, deep: a.deep, used: a.used, agentDocs: a.agentDocs}
+	return &analysis{ref: a.ref, c: a.c, simple: a.simple, base: a.base, files: a.files, install: a.install, deep: a.deep, started: a.started, notText: a.notText, used: a.used, agentDocs: a.agentDocs}
 }
 
 // text applies the rules to one way of reading a file.
@@ -301,7 +336,7 @@ func (a *analysis) text(e *artifact.Entry) {
 				sev = High
 			}
 		}
-		if deep && r.when != 0 && !imported && sev < Critical {
+		if (deep && r.when != 0 && !imported || a.aside(e.Path)) && sev < Critical {
 			continue
 		}
 		conf := Heuristic
@@ -386,7 +421,7 @@ const maxBlank = 8
 // than to a machine.
 func (a *analysis) hiddenText(e *artifact.Entry) {
 	doc := reDoc.MatchString(e.Path)
-	if a.contextOf(e.Path) == ctxInert && !doc {
+	if (a.contextOf(e.Path) == ctxInert || a.aside(e.Path)) && !doc {
 		if !a.agentDocs[e.Path] {
 			return
 		}

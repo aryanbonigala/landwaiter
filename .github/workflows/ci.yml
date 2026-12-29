@@ -24,6 +24,7 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      - run: go test ./internal/analyze # with the time limits, which the race detector would exceed
       - name: Fuzz briefly
         run: |
           go test ./internal/artifact -run xx -fuzz FuzzOpen -fuzztime 30s

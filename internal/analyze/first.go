@@ -22,7 +22,7 @@ func (a *analysis) first() {
 	var list []*artifact.Entry
 	for i := range a.c.Entries {
 		e := a.c.Entries[i]
-		if whole != nil && whole != &a.c.Entries[i] || whole == nil && e.Aside {
+		if len(e.Path) > maxPath || whole != nil && whole != &a.c.Entries[i] || whole == nil && e.Aside {
 			continue
 		}
 		if !e.Plain {

@@ -143,6 +143,12 @@ func (u *Updater) Install(ctx context.Context, rel *Release, previous string) er
 		return err
 	}
 	// In the same folder, because only then the exchange is a single step.
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(u.Path), ".landwaiter-update-*"))
+	for _, f := range left { // of an attempt that was interrupted
+		if i, err := os.Lstat(f); err == nil && time.Since(i.ModTime()) > 24*time.Hour {
+			os.Remove(f)
+		}
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(u.Path), ".landwaiter-update-*")
 	if err != nil {
 		return fmt.Errorf("cannot write next to %s: %w", u.Path, err)
@@ -270,7 +276,7 @@ func copyFile(from, to string) error {
 	defer os.Remove(out.Name())
 	_, err = io.Copy(out, in)
 	if info, e := in.Stat(); e == nil {
-		err = errors.Join(err, sameOwner(out, info), out.Chmod(info.Mode().Perm()))
+		err = errors.Join(err, sameOwner(out, info), out.Chmod(info.Mode().Perm()), out.Sync())
 	}
 	if err := errors.Join(err, out.Close()); err != nil {
 		return err

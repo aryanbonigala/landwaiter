@@ -221,10 +221,12 @@ func serve(h, self string, args []string) (again bool, err error) {
 		}()
 	}
 	var updated atomic.Bool
-	startAutoUpdate(ctx, h, pol, *enforced, wallClock{}, lg, releaseInstaller(h, self, time.Duration(pol.UpdateAfterDays)*24*time.Hour), idle, func() {
-		updated.Store(true)
-		cancel()
-	})
+	if updatable(h, self) {
+		startAutoUpdate(ctx, h, pol, *enforced, wallClock{}, lg, releaseInstaller(h, self, time.Duration(pol.UpdateAfterDays)*24*time.Hour), idle, func() {
+			updated.Store(true)
+			cancel()
+		})
+	}
 	err = g.Serve(ctx, l)
 	return updated.Load(), err
 }
@@ -299,6 +301,10 @@ func status(h string, args []string) (int, error) {
 	quiet := fs.Bool("quiet", false, "only set the exit code")
 	addr := fs.String("addr", defaultAddr(), "gateway address")
 	fs.Parse(args)
+	self, err := os.Executable()
+	if err != nil {
+		return 1, err
+	}
 	ok := healthy(*addr)
 	if !*quiet {
 		state := "not running"
@@ -309,7 +315,8 @@ func status(h string, args []string) (int, error) {
 		if _, err := policy.Load(policyPath(h)); err != nil {
 			return 1, err
 		}
-		if note := update.Load(h).Note(); note != "" {
+		// A copy that is updated in another way can have a note from an earlier version.
+		if note := update.Load(h).Note(); note != "" && updatable(h, self) {
 			fmt.Println("update  ", note)
 		}
 	}

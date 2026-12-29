@@ -23,11 +23,12 @@ var (
 )
 
 // bytecode judges compiled Python files. They are not decompiled, so all that Python
-// would run count as not analysed.
-func (a *analysis) bytecode() {
+// would run count as not analysed. It returns those.
+func (a *analysis) bytecode() (closed []*artifact.Entry) {
 	if a.simple {
-		return
+		return nil
 	}
+	notAnalysed := func(e *artifact.Entry) { closed = append(closed, e) }
 	// Which names each source lacks. There can be many compiled files for one of them.
 	missing := map[*artifact.Entry]map[string]bool{}
 	for i := range a.c.Entries {
@@ -37,7 +38,7 @@ func (a *analysis) bytecode() {
 		}
 		dir, name := path.Split(e.Path)
 		add := func(rule, title string) {
-			a.res.Coverage.Binaries++
+			notAnalysed(e)
 			a.add(Finding{Rule: rule, Title: title, Category: "obfuscation", Severity: High, Confidence: Structural, Basis: "observed",
 				Path: e.Path, Fix: "Install a version that has only the source."})
 		}
@@ -63,9 +64,10 @@ func (a *analysis) bytecode() {
 		case differs(e, src, missing):
 			add("python.bytecode-differs", "compiled Python code uses names that are not in the source next to it, and runs instead of it")
 		default:
-			a.res.Coverage.Binaries++
+			notAnalysed(e)
 		}
 	}
+	return closed
 }
 
 // pycHeader returns how Python checks a compiled file (0 by size and time of the source,
@@ -137,7 +139,8 @@ func uses(code []byte, name string) bool {
 		if at > 0 && name[len(name)-1] == 's' && int(code[at-1]) == len(name)-1 {
 			continue
 		}
-		if whole && (at > 0 && isWord(code[at-1]) || end < len(code) && isWord(code[end])) {
+		exact := at > 0 && int(code[at-1]) == len(name) // what follows is the next object
+		if whole && !exact && (at > 0 && isWord(code[at-1]) || end < len(code) && isWord(code[end])) {
 			continue
 		}
 		return true
