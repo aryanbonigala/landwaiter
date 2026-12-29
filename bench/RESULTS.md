@@ -4,6 +4,20 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 29 December 2026
 
+**v0.1.14** (rule set `2026.12.30-1`) adds two rules for skills: a script that writes to a start-up file of the terminal or to `/etc/hosts`, and instructions that run a script from a bare IP address. For an independent figure I kept new skills aside and scanned them once, after the rules were final. The two rules found nothing more there:
+
+| | v0.1.13 | v0.1.14 |
+|---|---|---|
+| **kept aside: harmful skills found in the wild, of 120** | 11 (9.2 %) | 11 (9.2 %) |
+| **kept aside: harmful skills from a study, of 1,070** | 28 (2.6 %) | 28 (2.6 %) |
+| **kept aside: ordinary skills stopped, of 4,803** | 55 (1.1 %) | 58 (1.2 %) |
+| used to choose the rules: harmful, of 7,505 | 1,781 (23.7 %) | 1,940 (25.8 %) |
+| used to choose the rules: ordinary, of 9,832 | 78 (0.8 %) | 81 (0.8 %) |
+
+The 120 are from [DataDog's collection](https://github.com/DataDog/malicious-software-packages-dataset), without 84 that I had already seen elsewhere. The 1,070 are from [PoisonedSkills](https://github.com/qyb156/PoisonedSkills) and consist almost only of instructions. The ordinary ones are from GitHub repositories that I had not used before.
+
+The 159 more in the skills used to choose the rules are from three of the eleven collections: 91 from SRC010, 41 from SRC009 and 27 from SRC001. Of the popular repositories, now 746 because one was deleted, 25 need a review or are blocked instead of 24: a skill of `nanocoai/nanoclaw` adds a line to `~/.bashrc` and `~/.zshrc`. The other measurements below gave the same results again.
+
 **v0.1.13** (rule set `2026.12.29-1`) judges the scripts of skills more strictly and stops fewer ordinary instructions. For the first time I scanned skills:
 
 | | v0.1.12 | v0.1.13 |

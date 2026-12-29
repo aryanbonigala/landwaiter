@@ -61,6 +61,9 @@ const (
 	capUsesKey
 	capSocketPipe
 	capSpawnShell
+	capStartFile
+	capFileWrite
+	capNetworkToo // the other place of capNetwork, see also
 )
 
 type matcher struct {
@@ -68,15 +71,25 @@ type matcher struct {
 	// lits is a cheap prefilter: the regexp runs only if one is present.
 	lits []string
 	re   *regexp.Regexp
+	// too belongs to the matcher before it. Both places count.
+	too bool
 }
 
 func m(c capability, re string, lits ...string) matcher {
-	return matcher{c, lits, regexp.MustCompile(re)}
+	return matcher{cap: c, lits: lits, re: regexp.MustCompile(re)}
+}
+
+func also(m matcher) matcher {
+	m.too = true
+	return m
 }
 
 // publicIP leaves out private addresses, and those that start with 1 to 10,
 // which are mostly version numbers and well-known name servers.
 const publicIP = `(?:(?:1[1-9]|[2-9]\d|1[013-68]\d|12[0-689]|17[013-9]|19[013-9]|2[01]\d|22[0-3])\.\d{1,3}|172\.(?:\d|1[0-5]|3[2-9]|[4-9]\d|[12]\d\d)|192\.(?:\d{1,2}|1[0-57-9]\d|16[0-79]|2\d\d))(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){2}`
+
+// publicHost is for the place of a host in an address, where a version number is not expected.
+const publicHost = `(?:(?:[2-7]\.\d{1,3}|1\.(?:[2-9]|\d{2,3})|8\.(?:[0-79]|\d{2,3})|9\.(?:[0-8]|\d{2,3}))\.\d{1,3}\.\d{1,3}|` + publicIP + `)`
 
 const keyFiles = `(?:\.ssh[/\\"',\s)]|\bid_(?:rsa|ed25519|ecdsa)\b|\.aws[/\\"',\s]+credentials|\.config[/\\]gh[/\\]hosts|\.docker[/\\]config\.json|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.kube[/\\]config|application_default_credentials|\.gnupg\b|\.(?:claude|codex|gemini)[/\\](?:\.credentials|auth|oauth_creds)|wallet\.dat|Login Data|Local State|login\.keychain)`
 
@@ -95,7 +108,7 @@ var matchers = []matcher{
 	m(capNetwork, `["'](?:curl|wget|nslookup)(?:\.exe)?["']\s*,|\b(?:nslookup|dig)\s[^\n]{0,80}\$|\bgetaddrinfo\(\s*f["']`, "curl", "wget", "nslookup", "dig ", "getaddrinfo"),
 	m(capNetwork, `(?m)(?:^|[\s;&|("'`+"`"+`])(?:curl|wget)\s+[^\n]*(?:https?:|\$)`, "curl", "wget"),
 	// Not above: each of these would make a search for all places read the rest of the line again.
-	m(capNetwork, `Invoke-WebRequest|\bNet\.WebClient\b`, "Invoke-Web", "WebClient"),
+	also(m(capNetwork, `Invoke-WebRequest|\bNet\.WebClient\b`, "Invoke-Web", "WebClient")),
 	m(capUpload, `method["']?\s*:\s*["'](?:POST|PUT)["']|\brequests\.(?:post|put)\(|\baxios\.(?:post|put)\(|curl\s[^\n]*(?:-X\s*POST|--data|-d\s|-F\s|--upload-file|-T\s)|urlopen\([^\n]*data=`,
 		"POST", "PUT", ".post(", ".put(", "curl", "urlopen"),
 	m(capExec, `child_process|\bexecSync\(|\bspawnSync?\(|\bsubprocess\.|\bos\.(?:system|popen|exec[lv]p?e?)\(|\bpty\.spawn\(|Bun\.spawn|Deno\.Command`,
@@ -142,7 +155,7 @@ var matchers = []matcher{
 	// Not when some of the output is kept: stdio: ['ignore', 'ignore', stderr].
 	m(capDetached, `detached["']?\s*:\s*(?:true|!0)\s*(?:\}|,\s*(?:[^s\s]|s[^t]|stdio["']?\s*:\s*(?:[^\[\s]|\[\s*["']ignore["']\s*,\s*["']ignore["']\s*,\s*["']ignore)))`, "detached"),
 	m(capUnquarantine, `\bxattr\s+(?:-\w+\s+)*-\w*[cd]`, "xattr"),
-	m(capPublicIP, `https?://(?:(?:[2-7]\.\d{1,3}|1\.(?:[2-9]|\d{2,3})|8\.(?:[0-79]|\d{2,3})|9\.(?:[0-8]|\d{2,3}))\.\d{1,3}\.\d{1,3}|`+publicIP+`)[:/"']`, "http://", "https://"),
+	m(capPublicIP, `https?://`+publicHost+`[:/"']`, "http://", "https://"),
 	m(capPublicIP, `["']`+publicIP+`["']`, quotedDigits...),
 	m(capPublicIP, `\bcurl\s[^\n]{0,100}\s`+publicIP+`\b`, "curl "),
 	m(capRename, `\b\w*(?:package|pkg|json|manifest)\w*(?:\.name|\[["']name["']\])\s*=[^=]`, ".name =", ".name=", "[\"name\"]", "['name']"),
@@ -183,6 +196,12 @@ var matchers = []matcher{
 	m(capRawIP, `https?://(?:[1-9]\d?|1[013-9]\d|12[0-689]|2[0-4]\d|25[0-5])(?:\.\d{1,3}){3}(?::\d+)?["'/]`, "http://", "https://"),
 	m(capMetadataSvc, `169\.254\.169\.254|metadata\.google\.internal|169\.254\.170\.2`, "169.254", "metadata.google"),
 	m(capPersist, `Start Menu[^\n]{0,60}Startup|Programs[/\\]+Startup\b`, "Startup"),
+	m(capStartFile, `[/"'](?:\.(?:bashrc|zshrc|profile|bash_profile|bash_login|bash_aliases|zprofile|zshenv)|etc/(?:profile|environment|bash\.bashrc|zshrc))(?:["'\s;)]|$)`,
+		".bashrc", ".zshrc", ".profile", ".bash_", ".zprofile", ".zshenv", "etc/profile", "etc/environment", "etc/bash.bashrc", "etc/zshrc"),
+	// Many only read this one, as a file that every system has.
+	m(capStartFile, `(?:=|\b(?:open|Path|appendFile(?:Sync)?|writeFile(?:Sync)?|createWriteStream)\()\s*["']/etc/hosts["']|(?:>>|\btee\s+(?:-a|--append)\s)\s*["']?/etc/hosts\b`, "/etc/hosts"),
+	m(capFileWrite, `(?:>>|\btee\s+(?:-a|--append)\s)\s*["']?(?:~|\$HOME|\$\{HOME\}|/root|/home/\w{1,40}|/etc)/\.?(?:bashrc|zshrc|profile|bash_|zprofile|zshenv|hosts|environment|bash\.bashrc)|\bopen\([^\n)]{0,120}["'][aw]\+?b?["']|\.open\(\s*(?:mode\s*=\s*)?["'][aw]|\bwrite_text\(|\.write\(|\b(?:appendFile|writeFile)(?:Sync)?\(|\bcreateWriteStream\(`,
+		">>", "tee ", "open(", "write_text", ".write(", "appendFile", "writeFile", "createWriteStream"),
 	m(capPersist, `crontab\s+-|/etc/cron|Library/Launch(?:Agents|Daemons)|systemctl\s+(?:--user\s+)?enable|/etc/systemd/system|\.config/systemd/user|\.config/autostart|authorized_keys|CurrentVersion\\+Run\b|schtasks\s+/create`,
 		"cron", "LaunchAgents", "LaunchDaemons", "systemctl", "systemd", "autostart", "authorized_keys", "CurrentVersion", "schtasks"),
 	m(capPipeShell, `(?:curl|wget)\s[^\n|;]*\|\s*(?:sudo\s+)?(?:-E\s+)?(?:ba|z|da)?sh\b|(?:ba|z)?sh\s+(?:-c\s+)?["']?(?:<\(|\$\()\s*(?:curl|wget)|(?:curl|wget)\s[^\n|;]*\|\s*(?:sudo\s+)?(?:python3?|node|perl|ruby)\b`,
@@ -222,15 +241,26 @@ func scanLayer(b []byte, layer int) (capability, map[capability]hit) {
 	var caps capability
 	hits := map[capability]hit{}
 	near := matcherFinder().windows(b)
+	last := capability(0) // what the matcher before found first
 	for i := range matchers {
 		mt := &matchers[i]
-		if caps&mt.cap != 0 {
+		if caps&mt.cap != 0 && !(mt.too && last == mt.cap) {
+			last = 0
 			continue
 		}
+		last = 0
 		for _, w := range near[i] {
 			if loc := mt.re.FindIndex(b[w.off:w.end]); loc != nil {
+				at := hit{w.off + loc[0], w.off + loc[1]}
+				if other, two := hits[mt.cap]; two && mt.too {
+					if at.off > other.off {
+						at, other = other, at
+					}
+					hits[capNetworkToo] = other
+				}
+				hits[mt.cap] = at
 				caps |= mt.cap
-				hits[mt.cap] = hit{w.off + loc[0], w.off + loc[1]}
+				last = mt.cap
 				break
 			}
 		}

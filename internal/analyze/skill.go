@@ -132,6 +132,8 @@ var (
 	reJS       = regexp.MustCompile(`(?i)\.[cm]?[jt]sx?$`)
 	reByID     = regexp.MustCompile(`^\$\(\s*id\b`)
 	reVersion  = regexp.MustCompile(`^["'](?:[\d.]+\.0\.0|169\.254\.[\d.]+)["']$`)
+	reScreen   = regexp.MustCompile(`std(?:out|err)(?:\.buffer)?$`)
+	reSuffix   = regexp.MustCompile(`(?:\+ ?|(?:\$|querySelector|querySelectorAll|locator)\()["']\.\w+["'\s;)]?$`)
 	reDecrypts = regexp.MustCompile(`\bcreateDecipher(?:iv)?\(|\.decrypt\(`) // not encrypts
 )
 
@@ -142,6 +144,8 @@ func everywhere(e *artifact.Entry, name string, near [][]hit, c capability) (out
 			at := hit{w.off + l[0], w.off + l[1]}
 			switch text := e.Data[at.off:at.end]; {
 			case c == capNetwork && bytes.HasPrefix(e.Data[at.end:], []byte(".prototype")): // replaced, not used
+			case c == capFileWrite && reScreen.Match(e.Data[max(at.off-16, 0):at.off]): // not a file
+			case c == capStartFile && reSuffix.Match(e.Data[max(at.off-20, 0):at.end]): // name + ".profile", or a part of a page
 			case c == capPublicIP && reVersion.Match(text): // of a browser, or an address of a cloud that is refused
 			case c == capHostInfo && reByID.Match(text) && reJS.MatchString(name) && reJS.MatchString(e.Path): // finds an element of a page
 			default:

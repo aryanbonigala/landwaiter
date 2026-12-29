@@ -12,7 +12,7 @@ import (
 )
 
 // Version identifies the rule set. Changing it invalidates cached verdicts.
-const Version = "2026.12.29-1"
+const Version = "2026.12.30-1"
 
 // Severity orders the impact of a finding.
 type Severity int
