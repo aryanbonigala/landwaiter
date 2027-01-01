@@ -6,7 +6,6 @@
 package ca
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,8 +21,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/aryanbonigala/landwaiter/internal/private"
 )
 
 const (
@@ -32,14 +32,6 @@ const (
 	bundleFile = "ca-bundle.pem"
 	leafTTL    = 24 * time.Hour
 )
-
-// systemBundles are the usual locations of the platform's PEM root bundle.
-var systemBundles = []string{
-	"/etc/ssl/certs/ca-certificates.crt",
-	"/etc/pki/tls/certs/ca-bundle.crt",
-	"/etc/ssl/ca-bundle.pem",
-	"/etc/ssl/cert.pem",
-}
 
 // Authority issues short-lived leaf certificates for intercepted hosts.
 type Authority struct {
@@ -60,7 +52,7 @@ func Load(dir string) (*Authority, error) { return load(dir, false) }
 func Repair(dir string) (*Authority, error) { return load(dir, true) }
 
 func load(dir string, repair bool) (*Authority, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := private.MkdirAll(dir); err != nil {
 		return nil, err
 	}
 	// Commands started together would otherwise each create one, and leave the
@@ -71,7 +63,7 @@ func load(dir string, repair bool) (*Authority, error) {
 		return nil, err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockFile(lock); err != nil {
 		return nil, fmt.Errorf("ca: %w", err)
 	}
 	a := &Authority{dir: dir, leaves: map[string]*tls.Certificate{}}
@@ -152,13 +144,7 @@ func (a *Authority) create() error {
 }
 
 func (a *Authority) writeBundle() error {
-	var roots []byte
-	for _, p := range systemBundles {
-		if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte("BEGIN CERTIFICATE")) {
-			roots = append(b, '\n')
-			break
-		}
-	}
+	roots := systemRoots()
 	own, err := os.ReadFile(a.CertPath())
 	if err != nil {
 		return err

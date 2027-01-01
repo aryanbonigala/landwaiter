@@ -23,8 +23,9 @@ const (
 )
 
 type ruling struct {
-	act    action
-	reason string
+	inPowerShell bool // the command is one for PowerShell, not for Bash
+	act          action
+	reason       string
 	// acquires is true if the command looks like it downloads software.
 	acquires bool
 	// notes tell the agent about acquisitions the gateway cannot inspect.
@@ -32,6 +33,19 @@ type ruling struct {
 }
 
 var proxyVars = regexp.MustCompile(`^(?i:https?_proxy|all_proxy|no_proxy|npm_config_(?:https_)?proxy|npm_config_noproxy)$`)
+
+const inside = `(?:/|\\+(?:\w[\w.]|[.*"'\s]|$))` // a separator, and what makes it one
+
+const ownMsg = "Landwaiter's own policy, approvals and certificates belong to the user."
+
+// Windows writes paths with either separator, and ignores case as macOS does. One
+// letter after a backslash, as in \.landwaiter\b, is a search pattern. In Bash
+// elsewhere a backslash is no separator at all.
+var (
+	reOwnFiles = regexp.MustCompile(`(?i)\.landwaiter` + inside)
+	reOwnPath  = regexp.MustCompile(`(?i)[/\\]\.landwaiter` + inside)
+	reOwnBash  = regexp.MustCompile(`(?i)\.landwaiter/`)
+)
 
 const bypassMsg = "This would route a download around landwaiter's inspection. Run the command without changing proxy or certificate settings. If a download is refused, use the reason given to choose a safer alternative."
 
@@ -49,8 +63,8 @@ func (r *ruling) raise(a action, reason string) {
 }
 
 func judgeInto(r *ruling, cmd string, trusted func(host, path string) bool, depth int) {
-	if strings.Contains(cmd, ".landwaiter/") {
-		r.raise(human, "Landwaiter's own policy, approvals and certificates belong to the user.")
+	if reOwnBash.MatchString(cmd) || onWindows && reOwnFiles.MatchString(cmd) {
+		r.raise(human, ownMsg)
 	}
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
 	if err != nil {
@@ -116,7 +130,7 @@ func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, d
 	if len(args) == 0 {
 		return
 	}
-	name, rest := path.Base(args[0]), args[1:]
+	name, rest := program(args[0]), args[1:]
 	has := func(opts ...string) bool {
 		return slices.ContainsFunc(rest, func(a string) bool {
 			return slices.ContainsFunc(opts, func(o string) bool { return a == o || strings.HasPrefix(a, o+"=") })
@@ -137,6 +151,37 @@ func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, d
 					judgeInto(r, a, trusted, depth+1)
 				}
 			}
+		}
+	case "powershell", "pwsh":
+		if !r.inPowerShell && !onWindows {
+			break // Bash elsewhere: its strings would be read twice, with false alarms
+		}
+		if psEncoded(rest) {
+			r.raise(human, hiddenMsg)
+		}
+		if i := slices.IndexFunc(rest, func(a string) bool { return reCommand.MatchString(a) || reScript.MatchString(a) }); i >= 0 {
+			if reScript.MatchString(rest[i]) {
+				break // what follows a script are its arguments
+			}
+			rest = rest[i+1:]
+		}
+		for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+			if reHasValue.MatchString(rest[0]) && len(rest) > 1 {
+				rest = rest[1:]
+			}
+			rest = rest[1:]
+		}
+		judgePowerShell(r, strings.Join(rest, " "), trusted, depth+1)
+	case "cmd":
+		if !r.inPowerShell && !onWindows {
+			break
+		}
+		if i := slices.IndexFunc(rest, func(a string) bool { return strings.EqualFold(a, "/c") || strings.EqualFold(a, "/k") }); i >= 0 {
+			judgePowerShell(r, "& "+strings.Join(rest[i+1:], " "), trusted, depth+1) // cmd also runs what is in quotes
+		}
+	case "certutil", "bitsadmin":
+		if slices.ContainsFunc(rest, reFetches.MatchString) {
+			r.raise(human, directMsg)
 		}
 	case "unset":
 		if slices.ContainsFunc(rest, proxyVars.MatchString) {
@@ -163,7 +208,10 @@ func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, d
 		if has("--proxy", "--https-proxy", "--noproxy", "--strict-ssl", "--trusted-host", "--allow-insecure-host") {
 			r.raise(deny, bypassMsg)
 		}
-	case "python", "python3":
+	case "python", "python3", "py":
+		for name == "py" && len(rest) > 0 && len(rest[0]) > 1 && rest[0][0] == '-' && rest[0][1] >= '0' && rest[0][1] <= '9' { // py -3.12
+			rest = rest[1:]
+		}
 		if len(rest) > 1 && rest[0] == "-m" && rest[1] == "pip" {
 			judgeCall(r, rest[1:], trusted, depth)
 		}
@@ -200,6 +248,8 @@ func judgeGit(r *ruling, rest []string, trusted func(host, path string) bool) {
 	switch sub {
 	case "clone", "fetch", "pull", "submodule", "ls-remote":
 		r.acquires = true
+	case "remote", "lfs":
+		r.acquires = r.acquires || len(rest) > 0 && slices.Contains([]string{"update", "pull", "fetch", "clone"}, rest[0])
 	}
 	if sub != "clone" && sub != "submodule" {
 		return
@@ -224,6 +274,24 @@ func sshRemote(a string) (host, p string, ok bool) {
 		return strings.ToLower(m[1]), "/" + m[2], true
 	}
 	return "", "", false
+}
+
+var (
+	reHasValue = regexp.MustCompile(`(?i)^-(?:ex.*|ep|version|v|windowstyle|w|inputformat|if|outputformat|o|of|workingdirectory|wd|configurationname|custompipename|settingsfile)$`) // options of powershell
+	reNumbered = regexp.MustCompile(`^(pip3|python3)\.\d+$`)
+	reCommand  = regexp.MustCompile(`(?i)^[-/]c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$`)
+	reScript   = regexp.MustCompile(`(?i)^[-/]f(?:i(?:le?)?)?$|\.ps1$`)
+	reEncoded  = regexp.MustCompile(`(?i)^[-/]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?)?)?)?)?)?)?)?$`)
+	reFetches  = regexp.MustCompile(`(?i)^[-/](?:urlcache|transfer|addfile)$`)
+)
+
+// program is the name of a program without its folder and the ending that Windows gives it.
+func program(arg string) string {
+	name := strings.ToLower(path.Base(strings.ReplaceAll(arg, `\`, "/")))
+	for _, end := range []string{".exe", ".cmd", ".bat", ".ps1"} {
+		name = strings.TrimSuffix(name, end)
+	}
+	return reNumbered.ReplaceAllString(name, "$1") // pip3.12
 }
 
 // unwrap removes prefixes such as sudo and env that run another command.

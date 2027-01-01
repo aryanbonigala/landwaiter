@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestKeyFileModeAndReloadKeepsCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("ca-key.pem mode %o, want 0600", st.Mode().Perm())
 	}
 	first := append([]byte(nil), a.cert.Raw...)

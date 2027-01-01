@@ -13,6 +13,7 @@ import (
 
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
+	"github.com/aryanbonigala/landwaiter/internal/private"
 	"github.com/aryanbonigala/landwaiter/internal/update"
 )
 
@@ -31,6 +32,9 @@ type Host struct {
 	Exports func(session string) (string, error)
 	// Ensure starts the gateway if it is not running.
 	Ensure func() error
+	// Routed reports whether this process, and so the agent that started it, has the
+	// settings that lead downloads through the gateway.
+	Routed func() bool
 	// Learn, if set, looks for registries in the settings and in a command that
 	// is about to download something.
 	Learn func(dir, command string)
@@ -200,14 +204,17 @@ func saveRecheckShown(home string, seen map[string]bool) error {
 	return os.WriteFile(recheckShownPath(home), append(b, '\n'), 0o600)
 }
 
+// powerShell is the name of the tool that runs commands in PowerShell.
+const powerShell = "PowerShell"
+
 func (h Host) preTool(agent Agent, ev input, out io.Writer) error {
-	if ev.Tool != "Bash" {
+	if ev.Tool != "Bash" && ev.Tool != powerShell {
 		p := ev.ToolInput.FilePath
 		if agent == Codex {
 			p = ev.ToolInput.Command // apply_patch carries paths in its body
 		}
-		if p != "" && (strings.Contains(p, h.Home+"/") || strings.Contains(p, "/.landwaiter/")) {
-			return emit(out, specific{Event: ev.Event, Decision: "deny", Reason: "Landwaiter's own policy, approvals and certificates belong to the user."})
+		if p != "" && (strings.Contains(slashes(p), slashes(h.Home)+"/") || reOwnPath.MatchString(p)) {
+			return emit(out, specific{Event: ev.Event, Decision: "deny", Reason: ownMsg})
 		}
 		return nil
 	}
@@ -215,7 +222,12 @@ func (h Host) preTool(agent Agent, ev input, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	r := judge(ev.ToolInput.Command, pol.Trusts)
+	var r ruling
+	if ev.Tool == powerShell {
+		judgePowerShell(&r, ev.ToolInput.Command, pol.Trusts, 0)
+	} else {
+		r = judge(ev.ToolInput.Command, pol.Trusts)
+	}
 	switch r.act {
 	case human:
 		// Claude Code runs an "ask" without asking in bypassPermissions mode, and
@@ -228,6 +240,11 @@ func (h Host) preTool(agent Agent, ev input, out io.Writer) error {
 		return emit(out, specific{Event: ev.Event, Decision: "deny", Reason: r.reason})
 	}
 	if r.acquires {
+		// PowerShell does not always get the settings of the session: on Windows
+		// Claude Code leaves out every value with a slash.
+		if ev.Tool == powerShell && (h.Routed == nil || !h.Routed()) {
+			return errors.New("commands in PowerShell are not routed through landwaiter, so this download would not be inspected; use the Bash tool, or ask the user to start the agent with: landwaiter exec -- claude")
+		}
 		if h.Learn != nil {
 			h.Learn(ev.Dir, ev.ToolInput.Command)
 		}
@@ -244,8 +261,11 @@ func (h Host) preTool(agent Agent, ev input, out io.Writer) error {
 	return nil
 }
 
+// slashes makes paths comparable: Windows has two separators and ignores case.
+func slashes(p string) string { return strings.ToLower(strings.ReplaceAll(p, `\`, "/")) }
+
 func (h Host) postTool(ev input, out io.Writer) error {
-	if ev.Tool != "Bash" {
+	if ev.Tool != "Bash" && ev.Tool != powerShell {
 		return nil
 	}
 	since, err := h.mark(ev.SessionID)
@@ -353,7 +373,7 @@ func (h Host) setMark(id string, t time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(p)); err != nil {
 		return err
 	}
 	return os.WriteFile(p, []byte(t.UTC().Format(time.RFC3339Nano)), 0o600)

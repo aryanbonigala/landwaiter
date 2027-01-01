@@ -622,9 +622,9 @@ func TestLongPathsAreQuick(t *testing.T) {
 	for i := range 40 {
 		ms = append(ms, member{name: strings.Repeat("a/", 100_000) + fmt.Sprint(i, "/f"), body: "x"}, member{name: fmt.Sprint("l", i), link: strings.Repeat("a/", 1000), typ: tar.TypeSymlink})
 	}
-	b, start := tgz(t, ms...), time.Now()
+	b, start := tgz(t, ms...), cpuTime()
 	open(b, "x.tgz", DefaultLimits)
-	if d := time.Since(start); d > 10*time.Second {
+	if d := cpuTime() - start; d > 10*time.Second {
 		t.Errorf("took %v", d)
 	}
 }
@@ -816,9 +816,9 @@ func TestLongWaysAreCheap(t *testing.T) {
 	for i := range 1000 {
 		c.Entries = append(c.Entries, Entry{Path: fmt.Sprintf("s%d", i), Link: "l0"})
 	}
-	start := time.Now()
+	start := cpuTime()
 	c.resolveLinks(linkWork)
-	if d := time.Since(start); d > 10*time.Second {
+	if d := cpuTime() - start; d > 10*time.Second {
 		t.Errorf("took %s", d)
 	}
 }

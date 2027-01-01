@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -265,6 +266,9 @@ func gitEnv(home, auth string) []string {
 	}
 	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"transfer.fsckObjects", "true"}, {"fetch.fsck.badTimezone", "ignore"},
 		{"fetch.fsck.missingSpaceBeforeDate", "ignore"}, {"fetch.fsck.zeroPaddedFilemode", "ignore"}, {"http.followRedirects", "true"}, {"gc.auto", "0"}}
+	if runtime.GOOS == "windows" {
+		cfg = append(cfg, [2]string{"http.sslBackend", "schannel"}) // the certificates of the system
+	}
 	if auth != "" {
 		// The client's own credential, passed by environment so it is not in argv.
 		cfg = append(cfg, [2]string{"http.extraHeader", "Authorization: " + auth}, [2]string{"http.followRedirects", "false"})

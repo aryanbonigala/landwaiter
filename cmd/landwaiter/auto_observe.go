@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/aryanbonigala/landwaiter/internal/private"
 	"io"
 	"log"
 	"os"
@@ -276,7 +277,7 @@ func saveObservation(h string, r *observe.Report) error {
 	if old, err := readObservation(h, r.Digest); err == nil && old.Sandbox == observe.Version() && rank(old.Report) > rank(r) {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(p)); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(savedObservation{observe.Version(), r}, "", " ")

@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"github.com/aryanbonigala/landwaiter/internal/ledger"
 	"github.com/aryanbonigala/landwaiter/internal/observe"
 	"github.com/aryanbonigala/landwaiter/internal/policy"
+	"github.com/aryanbonigala/landwaiter/internal/private"
 	"github.com/aryanbonigala/landwaiter/internal/registries"
 	"github.com/aryanbonigala/landwaiter/internal/update"
 )
@@ -41,7 +43,7 @@ const usage = `landwaiter inspects what AI agents download before they can use i
 
 Usage:
   landwaiter start | stop | status      control the local gateway
-  landwaiter env                        print shell settings that use the gateway
+  landwaiter env [--powershell]         print shell settings that use the gateway
   landwaiter exec -- COMMAND...         run one command through the gateway
   landwaiter run [flags] -- COMMAND...  run an agent in enforced mode (Docker)
   landwaiter scan [--json|--sarif] FILE inspect a local archive or script offline
@@ -104,9 +106,9 @@ func run(args []string) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		again, err := serve(h, self, args)
-		if again && err == nil {
-			err = syscall.Exec(self, os.Args, os.Environ()) // the new version, as the same process
+		updated, err := serve(h, self, args)
+		if updated && err == nil {
+			err = again(self)
 		}
 		return 0, err
 	case "update":
@@ -118,10 +120,16 @@ func run(args []string) (int, error) {
 	case "status":
 		return status(h, args)
 	case "env":
-		if err := os.MkdirAll(h, 0o700); err == nil {
+		if err := private.MkdirAll(h); err == nil {
 			learnRegistries(h, "", "")
 		}
-		s, err := exports(h, "")
+		show := exports
+		if len(args) == 1 && args[0] == "--powershell" {
+			show = powerShellExports
+		} else if len(args) > 0 {
+			return 2, errors.New("usage: landwaiter env [--powershell]")
+		}
+		s, err := show(h, "")
 		fmt.Print(s)
 		return 0, err
 	case "exec":
@@ -249,7 +257,7 @@ func ensure(h string) error {
 	if healthy(addr) {
 		return nil
 	}
-	if err := os.MkdirAll(h, 0o700); err != nil {
+	if err := private.MkdirAll(h); err != nil {
 		return err
 	}
 	if _, err := policy.Load(policyPath(h)); err != nil {
@@ -267,7 +275,7 @@ func ensure(h string) error {
 	c := exec.Command(self, "serve", "--addr", addr)
 	c.Dir, c.Stdout, c.Stderr = h, logf, logf
 	c.Env = append(os.Environ(), "LANDWAITER_HOME="+h)
-	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detach(c)
 	if err := c.Start(); err != nil {
 		return err
 	}
@@ -293,7 +301,7 @@ func stop(h string) error {
 	if err != nil {
 		return err
 	}
-	return syscall.Kill(pid, syscall.SIGTERM)
+	return terminate(pid)
 }
 
 func status(h string, args []string) (int, error) {
@@ -349,14 +357,17 @@ func localEnv(h, session string) ([]string, error) {
 		session += ":x@" // git prompts if the password is missing
 	}
 	env := proxyEnv("http://"+session+defaultAddr(), filepath.Join(h, "ca"), filepath.Join(h, "cache"))
+	env = append(env, gitSettings(os.Getenv("GIT_CONFIG_COUNT"), session != "", runtime.GOOS)...)
 	if session != "" {
-		env = append(env, noProxyLogin(os.Getenv("GIT_CONFIG_COUNT"))...)
 		// Without this git waits to be asked for the session, which never happens,
 		// and its messages would reach every agent.
 		env = append(env, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
 	}
 	if pol, err := policy.Load(policyPath(h)); err == nil && pol.ObserveInstalls {
 		env = append(env, patience()...)
+	}
+	if runtime.GOOS == "windows" {
+		env = append(env, curlEnv(h)...)
 	}
 	return append(env, wgetEnv(h)...), nil
 }
@@ -371,6 +382,30 @@ func patience() []string {
 		}
 	}
 	return env
+}
+
+// curlEnv does for the curl of Windows what wgetEnv does for wget: it ignores
+// CURL_CA_BUNDLE, and refuses a certificate whose revocation it cannot look up, which
+// that of the gateway does not offer. The gateway checks the servers itself.
+func curlEnv(h string) []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	ours := filepath.Join(h, "ca", "curl")
+	for _, dir := range []string{os.Getenv("CURL_HOME"), os.Getenv("XDG_CONFIG_HOME"), os.Getenv("HOME"), home, os.Getenv("APPDATA")} {
+		for _, name := range []string{".curlrc", "_curlrc"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); dir != "" && dir != ours && err == nil {
+				return nil
+			}
+		}
+	}
+	bundle := filepath.ToSlash(filepath.Join(h, "ca", "ca-bundle.pem")) // a backslash would start an escape
+	if os.MkdirAll(ours, 0o700) != nil ||
+		os.WriteFile(filepath.Join(ours, ".curlrc"), []byte("cacert = \""+bundle+"\"\nssl-revoke-best-effort\n"), 0o644) != nil {
+		return nil // curl then refuses the gateway's certificate, which is safe
+	}
+	return []string{"CURL_HOME=" + ours}
 }
 
 // wgetEnv points wget at the certificates through a settings file, because the
@@ -392,19 +427,42 @@ func wgetEnv(h string) []string {
 	return []string{"WGETRC=" + rc}
 }
 
-// noProxyLogin stops git from saving the session label in the proxy address as
-// a login, which on macOS puts it in the user's keychain. It is added to any
-// settings already passed to git this way.
-func noProxyLogin(count string) []string {
+// gitSettings stops git from saving the session label in the proxy address as
+// a login, which on macOS puts it in the user's keychain. On Windows git would
+// only trust the certificates of the system. The settings are added to any that
+// are already passed to git this way.
+func gitSettings(count string, session bool, goos string) (env []string) {
+	var set [][2]string
+	if session {
+		set = append(set, [2]string{"credential.http://" + defaultAddr() + ".helper", ""})
+	}
+	if goos == "windows" {
+		set = append(set, [2]string{"http.sslBackend", "openssl"})
+	}
+	if set == nil {
+		return nil
+	}
 	n, _ := strconv.Atoi(count)
 	n = max(n, 0)
-	return []string{
-		fmt.Sprintf("GIT_CONFIG_KEY_%d=credential.http://%s.helper", n, defaultAddr()), fmt.Sprintf("GIT_CONFIG_VALUE_%d=", n),
-		fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1),
+	for _, kv := range set {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", n, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n, kv[1]))
+		n++
 	}
+	return append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n))
 }
 
 func exports(h, session string) (string, error) {
+	return settings(h, session, "export %s='%s'\n", strings.NewReplacer("'", `'\''`))
+}
+
+// powerShellExports is for: landwaiter env --powershell | Out-String | Invoke-Expression
+func powerShellExports(h, session string) (string, error) {
+	// To PowerShell a typographic quote is a quote as well.
+	return settings(h, session, "$env:%s = '%s'\n", strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛"))
+}
+
+// settings writes each variable as line, with its value made safe by quotes.
+func settings(h, session, line string, quotes *strings.Replacer) (string, error) {
 	env, err := localEnv(h, session)
 	if err != nil {
 		return "", err
@@ -412,9 +470,15 @@ func exports(h, session string) (string, error) {
 	var b strings.Builder
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		fmt.Fprintf(&b, "export %s='%s'\n", k, strings.ReplaceAll(v, "'", `'\''`))
+		fmt.Fprintf(&b, line, k, quotes.Replace(v))
 	}
 	return b.String(), nil
+}
+
+// routed reports whether a proxy setting leads to the gateway.
+func routed(proxy string) bool {
+	u, err := url.Parse(proxy)
+	return err == nil && u.Host == defaultAddr()
 }
 
 func afterDashes(args []string) []string {
@@ -518,6 +582,7 @@ func hookCmd(h string, args []string) (int, error) {
 		Home:    h,
 		Exports: func(id string) (string, error) { return exports(h, id) },
 		Ensure:  func() error { return ensure(h) },
+		Routed:  func() bool { return routed(os.Getenv("HTTPS_PROXY")) },
 		Learn:   func(dir, command string) { learnRegistries(h, dir, command) },
 		Policy:  func() (policy.Policy, error) { return policy.Load(policyPath(h)) },
 	}, os.Stdin, os.Stdout)

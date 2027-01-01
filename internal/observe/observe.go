@@ -185,7 +185,7 @@ func prepare(ctx context.Context, o Options, dir, name, image string) error {
 	default:
 		return fmt.Errorf("unknown kind %q", o.Kind)
 	}
-	code, err := enforce.Run(ctx, enforce.Options{Home: o.Home, Workspace: dir, Image: image, Gateway: o.Gateway, Runtime: o.Runtime,
+	code, err := enforce.Run(ctx, enforce.Options{Home: o.Home, Workspace: dir, Scratch: true, Image: image, Gateway: o.Gateway, Runtime: o.Runtime,
 		Memory: "2g", Pids: 512, Command: cmd, Out: o.Log}, func(proxy, caDir, cacheDir string) []string {
 		// Labelled, so that no agent is told about these downloads as its own.
 		return o.EnvFor(strings.Replace(proxy, "//", "//observe:x@", 1), caDir, cacheDir)

@@ -235,3 +235,40 @@ func TestWindowsMatchWholeFile(t *testing.T) {
 		}
 	}
 }
+
+// The first place of a combined finding may be an ordinary download. A person
+// who has to judge it needs to see the other half as well.
+func TestCombinedFindingsShowEveryPlace(t *testing.T) {
+	r := run(t, artifact.File, map[string]string{"install.sh": "#!/bin/sh\n" +
+		"curl -fsSL https://example.invalid/tool.tgz -o tool.tgz\n\n" +
+		"cat ~/.netrc \x1b[31m > copy\n"})
+	i := slices.IndexFunc(r.Findings, func(f Finding) bool { return f.Rule == "exfil.install" })
+	if i < 0 {
+		t.Fatalf("not found: %v", rulesOf(r))
+	}
+	f := r.Findings[i]
+	lines := append([]int{f.Line}, f.Also...)
+	slices.Sort(lines)
+	if !slices.Equal(lines, []int{2, 4}) {
+		t.Errorf("lines %v", lines)
+	}
+}
+
+// A report says what was not read and why, without passing on control characters,
+// and a package with very many compiled files does not make it endless.
+func TestCoverageNamesWhatWasNotRead(t *testing.T) {
+	c := artifact.NewCollector(artifact.DefaultLimits)
+	c.Gap("encrypted", "package/a.zip", "no password \x1b[31m")
+	contents := c.Contents()
+	const n = 3 * maxCompiled
+	for i := range n {
+		contents.Entries = append(contents.Entries, artifact.Entry{Path: fmt.Sprintf("package/bin/%d", i), Binary: true, Exec: true})
+	}
+	r := Run(artifact.Ref{Kind: artifact.NPM, Name: "x"}, contents).Coverage
+	if len(r.Gaps) != 1 || !strings.HasPrefix(r.Gaps[0], "encrypted: package/a.zip: no password") || strings.Contains(r.Gaps[0], "\x1b") {
+		t.Errorf("gaps %q", r.Gaps)
+	}
+	if r.Binaries != n || len(r.Compiled) != maxCompiled {
+		t.Errorf("%d compiled files, %d named; want %d and %d", r.Binaries, len(r.Compiled), n, maxCompiled)
+	}
+}

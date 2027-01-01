@@ -8,21 +8,53 @@ import (
 	"testing"
 )
 
-func TestWithin(t *testing.T) {
-	for _, tc := range []struct {
-		inner, outer string
-		want         bool
+func TestHolds(t *testing.T) {
+	root := t.TempDir()
+	at := func(p string) string { return filepath.Join(root, filepath.FromSlash(p)) }
+	for _, d := range []string{"a/b/c", "ab", "disk/me"} {
+		if err := os.MkdirAll(at(d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		dir, p string
+		want   bool
 	}{
-		{"/a/b", "/a", true},
-		{"/a", "/a", true},
-		{"/a/b/c", "/a/b", true},
-		{"/a", "/a/b", false},
-		{"/ab", "/a", false},
-		{"/a/../b", "/a", false},
-		{"/b", "/a", false},
-	} {
-		if got := within(tc.inner, tc.outer); got != tc.want {
-			t.Errorf("within(%q, %q) = %v, want %v", tc.inner, tc.outer, got, tc.want)
+		{at("a"), at("a/b"), true},
+		{at("a"), at("a"), true},
+		{at("a/b"), at("a/b/c"), true},
+		{at("a/b"), at("a"), false},
+		{at("a"), at("ab"), false},
+		{at("a"), at("a") + "/../ab", false},
+		{".", at("a/b"), true},
+		{".", at("a"), true},
+		{"..", at("a"), true},
+		{".", at("ab"), false},
+		{at("a"), at("a/missing"), true},
+		{at("ab"), at("a/missing"), false},
+		{at("missing"), at("a"), true},
+	}
+	if os.Symlink(at("disk/me"), at("a/me")) == nil { // Windows may not allow it
+		cases = append(cases, []struct {
+			dir, p string
+			want   bool
+		}{
+			{at("a"), at("a/me"), true},
+			{at("disk"), at("a/me"), true},
+			{at("a/me"), at("disk/me"), true},
+			{at("ab"), at("a/me"), false},
+		}...)
+	}
+	if _, err := os.Stat(at("A")); err == nil { // capitals make no difference here
+		cases = append(cases, struct {
+			dir, p string
+			want   bool
+		}{at("A"), at("a/b"), true})
+	}
+	t.Chdir(at("a"))
+	for _, tc := range cases {
+		if got := holds(tc.dir, tc.p); got != tc.want {
+			t.Errorf("holds(%q, %q) = %v, want %v", tc.dir, tc.p, got, tc.want)
 		}
 	}
 }
@@ -57,6 +89,17 @@ func TestRunRefusesWithoutDocker(t *testing.T) {
 		}
 	})
 
+	t.Run("workspace with a comma", func(t *testing.T) {
+		ws := filepath.Join(t.TempDir(), "x,src=", "y")
+		if err := os.MkdirAll(ws, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		code, err := Run(context.Background(), Options{Home: t.TempDir(), Workspace: ws, Command: []string{"true"}}, envFor)
+		if err == nil || code != 1 || !strings.Contains(err.Error(), "comma") {
+			t.Fatalf("code %d err %v", code, err)
+		}
+	})
+
 	t.Run("workspace is landwaiter state", func(t *testing.T) {
 		home := t.TempDir()
 		code, err := Run(context.Background(), Options{Home: home, Workspace: home, Command: []string{"true"}}, envFor)
@@ -66,13 +109,15 @@ func TestRunRefusesWithoutDocker(t *testing.T) {
 	})
 
 	t.Run("workspace contains user home", func(t *testing.T) {
-		u, err := os.UserHomeDir()
-		if err != nil {
-			t.Fatal(err)
-		}
-		code, err := Run(context.Background(), Options{Home: t.TempDir(), Workspace: u, Command: []string{"true"}}, envFor)
-		if err == nil || code != 1 || !strings.Contains(err.Error(), "home") {
-			t.Fatalf("code %d err %v", code, err)
+		u := t.TempDir() // the real one holds the temporary files on Windows, and so the state
+		t.Setenv("HOME", u)
+		t.Setenv("USERPROFILE", u)
+		t.Chdir(u)
+		for _, w := range []string{u, ".", filepath.Dir(u)} {
+			code, err := Run(context.Background(), Options{Home: t.TempDir(), Workspace: w, Command: []string{"true"}}, envFor)
+			if err == nil || code != 1 || !strings.Contains(err.Error(), "contains") {
+				t.Fatalf("%s: code %d err %v", w, code, err)
+			}
 		}
 	})
 }

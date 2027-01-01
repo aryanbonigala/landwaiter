@@ -118,7 +118,7 @@ func (a *analysis) skillRules(e *artifact.Entry, caps capability) {
 				conf = Correlated
 			}
 			a.add(Finding{Rule: r.id, Title: r.title, Category: r.category, Severity: r.sev, Confidence: conf,
-				Path: e.Path, Line: line(e.Data, at.off), Excerpt: excerpt(e.Data, at), Fix: r.fix})
+				Path: e.Path, Line: line(e.Data, at[0].off), Excerpt: excerpt(e.Data, at[0]), Also: linesOf(e.Data, at), Fix: r.fix})
 		}
 	}
 }
@@ -177,8 +177,8 @@ func everywhere(e *artifact.Entry, name string, near [][]hit, c capability) (out
 }
 
 // together looks for a place where everything that a rule needs is close together, and
-// returns the first of it there.
-func together(r rule, places func(capability) []hit) (hit, bool) {
+// returns one of each there, in the order of the file.
+func together(r rule, places func(capability) []hit) ([]hit, bool) {
 	type part struct {
 		hit
 		of int
@@ -201,7 +201,7 @@ func together(r rule, places func(capability) []hit) (hit, bool) {
 	}
 	slices.SortFunc(all, func(x, y part) int { return x.off - y.off })
 	count, have, from := make([]int, needed), 0, 0
-	for _, p := range all {
+	for i, p := range all {
 		if count[p.of]++; count[p.of] == 1 {
 			have++
 		}
@@ -211,8 +211,18 @@ func together(r rule, places func(capability) []hit) (hit, bool) {
 			}
 		}
 		if have == needed {
-			return all[from].hit, true
+			var out []hit
+			seen := make([]bool, needed)
+			for _, p := range all[from : i+1] {
+				if !seen[p.of] {
+					seen[p.of] = true
+					if !slices.Contains(out, p.hit) { // one place can be two of them
+						out = append(out, p.hit)
+					}
+				}
+			}
+			return out, true
 		}
 	}
-	return hit{}, false
+	return nil, false
 }

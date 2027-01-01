@@ -94,13 +94,15 @@ func TestCompiledPythonThatACommandNames(t *testing.T) {
 	for i := range c.Entries {
 		c.Entries[i].Exec = true
 	}
-	if r := Run(artifact.Ref{Kind: artifact.NPM, Name: "x"}, c); r.Coverage.Binaries != 1 {
-		t.Errorf("%d not analysed, want 1", r.Coverage.Binaries)
+	r := Run(artifact.Ref{Kind: artifact.NPM, Name: "x"}, c)
+	if want := []string{"package/__pycache__/util.cpython-311.pyc"}; r.Coverage.Binaries != 1 || !slices.Equal(r.Coverage.Compiled, want) {
+		t.Errorf("%d not analysed, %q; want %q", r.Coverage.Binaries, r.Coverage.Compiled, want)
 	}
 }
 
 // Neither many names in one compiled file nor many files for one source may take long.
 func TestCompiledPythonTakesNoLonger(t *testing.T) {
+	skipIfRace(t)
 	src := strings.Repeat("# nothing\n", 400_000) + "socket"
 	head := func(body string) string {
 		return "\xa7\r\r\n\x00\x00\x00\x00\x00\x00\x00\x00" + string(binary.LittleEndian.AppendUint32(nil, uint32(len(src)))) + body
@@ -110,9 +112,9 @@ func TestCompiledPythonTakesNoLonger(t *testing.T) {
 		files[fmt.Sprintf("x/__pycache__/a.%d.pyc", i)] = head("socket")
 	}
 	c := archived(t, files)
-	start := time.Now()
+	start := cpuTime()
 	r := Run(artifact.Ref{Kind: artifact.PyPI, Name: "x"}, c)
-	if d := time.Since(start); d > 30*time.Second || slices.Contains(rulesOf(r), "python.bytecode-differs") {
+	if d := cpuTime() - start; d > 30*time.Second || slices.Contains(rulesOf(r), "python.bytecode-differs") {
 		t.Errorf("%v, %v", d, rulesOf(r))
 	} else {
 		t.Log(d)
