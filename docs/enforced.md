@@ -24,12 +24,12 @@ and pass its credential on purpose: `--env ANTHROPIC_API_KEY`. Nothing else from
 
 ## What the agent gets
 
-- Your workspace at `/workspace`, writable, except `.git/hooks` and `.git/config`.
+- Your workspace at `/workspace`, writable, except `.git/hooks` and `.git/config`. The agent sees a copy of these two, made when it starts. If one of them or `.git` is a link, landwaiter refuses to start. It also refuses if they are more than 1000 files or 16 MB. This prevents accidents, but an agent can still make git on your computer run its programs: it can replace the whole `.git` folder, add a file `.git/commondir` that leads git to other hooks and settings, or create `hooks` or `config` if there was none. After running an agent that you do not trust, do not use git in that folder. Copy the files that you want into a fresh clone.
 - No other host files, no Docker socket, no Linux capabilities, no way to gain privileges.
-- Downloads from known software hosts, inspected. No uploads, including `git push`.
+- Downloads from known software hosts, inspected. No uploads, including `git push`, except to hosts in `egress_allow`.
 - Git clones with `--depth 1` only, because history is not inspected.
 
-Workspaces that contain your home directory or landwaiter's state are refused.
+Workspaces that contain your home directory or landwaiter's state, or are inside of the latter, are refused, also if you start landwaiter in such a folder without `--workspace`. Before v0.1.15, folders inside of the state were accepted, and the others were only refused if you gave the full path. Do not start landwaiter in a folder that an agent could have replaced with a link, such as a subfolder of its workspace: landwaiter follows it.
 
 ## Options
 

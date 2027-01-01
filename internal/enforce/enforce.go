@@ -25,6 +25,7 @@ import (
 type Options struct {
 	Home      string // landwaiter home on the host
 	Workspace string
+	Scratch   bool   // landwaiter made the workspace, in its own folder
 	Image     string // agent image
 	Gateway   string // gateway image
 	Runtime   string // optional OCI runtime, such as runsc
@@ -54,24 +55,41 @@ func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir stri
 	if len(o.Command) == 0 {
 		return 1, errors.New("no command given")
 	}
-	ws, err := filepath.EvalSymlinks(o.Workspace)
+	ws, err := filepath.Abs(o.Workspace)
 	if err != nil {
 		return 1, err
 	}
-	home, err := filepath.EvalSymlinks(o.Home)
+	if ws, err = filepath.EvalSymlinks(ws); err != nil {
+		return 1, err
+	}
+	if strings.ContainsAny(ws, ",\"\r\n") { // Docker would read another path
+		return 1, fmt.Errorf("the path of the workspace has a comma, a quotation mark or a line break: %q", ws)
+	}
+	home, err := filepath.Abs(o.Home)
 	if err != nil {
 		return 1, err
 	}
-	if within(home, ws) {
-		return 1, fmt.Errorf("workspace %s contains landwaiter's own state, so the agent could change it", ws)
+	if home, err = filepath.EvalSymlinks(home); err != nil {
+		return 1, err
 	}
-	if u, err := os.UserHomeDir(); err == nil {
-		if real, err := filepath.EvalSymlinks(u); err == nil {
-			u = real // as ws
+	if holds(ws, home) || holds(ws, o.Home) || !o.Scratch && holds(home, ws) {
+		return 1, fmt.Errorf("workspace %s contains or is part of landwaiter's own state, so the agent could change it", ws)
+	}
+	if u, err := os.UserHomeDir(); err != nil {
+		if !o.Scratch {
+			return 1, fmt.Errorf("cannot tell whether the workspace contains your home directory: %w", err)
 		}
-		if within(u, ws) {
-			return 1, fmt.Errorf("workspace %s contains your home directory, including its credentials", ws)
-		}
+	} else if holds(ws, u) {
+		return 1, fmt.Errorf("workspace %s contains your home directory, including its credentials", ws)
+	}
+	own, err := os.MkdirTemp(filepath.Join(home, "tmp"), "git-*")
+	if err != nil {
+		return 1, err
+	}
+	defer os.RemoveAll(own)
+	git, err := copyGit(ws, own)
+	if err != nil {
+		return 1, err
 	}
 	var id [6]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -119,10 +137,8 @@ func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir stri
 		"--mount=type=bind,readonly,src=" + filepath.Join(home, "ca", "ca.pem") + ",dst=/etc/landwaiter/ca.pem",
 		"--mount=type=bind,readonly,src=" + filepath.Join(home, "ca", "ca-bundle.pem") + ",dst=/etc/landwaiter/ca-bundle.pem"}, hard...)
 	// Git runs these on the host later, so the agent must not write them.
-	for _, p := range []string{".git/hooks", ".git/config"} {
-		if _, err := os.Stat(filepath.Join(ws, p)); err == nil {
-			args = append(args, "--mount=type=bind,readonly,src="+filepath.Join(ws, p)+",dst=/workspace/"+p)
-		}
+	for _, p := range git {
+		args = append(args, "--mount=type=bind,readonly,src="+filepath.Join(own, filepath.Base(p))+",dst=/workspace/"+p)
 	}
 	for _, e := range append(envFor("http://gateway:"+Port, "/etc/landwaiter", "/home/agent/.cache"), o.Env...) {
 		args = append(args, "-e", e)
@@ -151,9 +167,37 @@ func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir stri
 	return 0, nil
 }
 
-func within(inner, outer string) bool {
-	rel, err := filepath.Rel(outer, inner)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+// holds reports whether dir is p or a folder above it, or if that cannot be told. It
+// compares the folders and not their names: a path can be relative, go through a link
+// or have other capitals.
+func holds(dir, p string) bool {
+	want, err := os.Stat(dir)
+	if err != nil {
+		return true
+	}
+	p, err = filepath.Abs(p)
+	if err != nil {
+		return true
+	}
+	paths := []string{p}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		paths = append(paths, real)
+	} else if !os.IsNotExist(err) {
+		return true
+	}
+	for _, p := range paths {
+		for {
+			if is, err := os.Stat(p); err == nil && os.SameFile(is, want) {
+				return true
+			}
+			up := filepath.Dir(p)
+			if up == p {
+				break
+			}
+			p = up
+		}
+	}
+	return false
 }
 
 func waitReady(ctx context.Context, gw string) error {

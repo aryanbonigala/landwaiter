@@ -78,7 +78,8 @@ An agent running as you can, for example, write a script that opens a socket dir
 ## Residual risks in enforced mode
 
 - A container shares the host's kernel. Use `--runtime=runsc` (gVisor) for a stronger boundary; we have not tested it.
-- The workspace is writable, and the agent may leave code there that you later run on the host. Git's `hooks` and `config` are read-only for this reason. Other files are not.
+- The workspace is writable, and the agent may leave code there that you later run on the host. Git's `hooks` and `config` are read-only for this reason, but the agent can replace the whole `.git` folder or lead git elsewhere with a file `.git/commondir`. Other files are not protected.
+- landwaiter follows a link if the workspace itself is one, or if a folder above it is replaced with one during the start. Do not start it in a folder that an agent could have replaced.
 - A request to an allowed host can carry data in its URL. Only hosts in the policy are reachable, and only for downloads.
 - Hosts you add to `egress_allow`, such as a model provider, are not inspected.
 - Software approved by mistake runs with everything the agent has inside the container.
