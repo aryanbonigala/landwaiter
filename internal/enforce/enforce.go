@@ -65,8 +65,13 @@ func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir stri
 	if within(home, ws) {
 		return 1, fmt.Errorf("workspace %s contains landwaiter's own state, so the agent could change it", ws)
 	}
-	if u, err := os.UserHomeDir(); err == nil && within(u, ws) {
-		return 1, fmt.Errorf("workspace %s contains your home directory, including its credentials", ws)
+	if u, err := os.UserHomeDir(); err == nil {
+		if real, err := filepath.EvalSymlinks(u); err == nil {
+			u = real // as ws
+		}
+		if within(u, ws) {
+			return 1, fmt.Errorf("workspace %s contains your home directory, including its credentials", ws)
+		}
 	}
 	var id [6]byte
 	if _, err := rand.Read(id[:]); err != nil {
