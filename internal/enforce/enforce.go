@@ -53,6 +53,15 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+// NoHostProxy are options for docker run that keep the proxies in the settings of Docker
+// out of a container. Docker adds them to each one by itself, with their passwords.
+func NoHostProxy() (args []string) {
+	for _, n := range []string{"HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"} {
+		args = append(args, "-e", n+"=", "-e", strings.ToLower(n)+"=")
+	}
+	return args
+}
+
 // Run starts the pair of containers and returns the command's exit code.
 func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir string) []string) (code int, err error) {
 	if len(o.Command) == 0 {
@@ -125,7 +134,7 @@ func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir stri
 	// shell starts a shell in the workspace, without a network.
 	shell := func(suffix string) []string {
 		a := append([]string{"run", "--rm", "--init", "--name=" + name + suffix, "--network=none", "--log-driver=none", "--read-only", "--tmpfs=/tmp", "-e", "HOME=/tmp", "-e", "GIT_CONFIG_NOSYSTEM=1",
-			"--mount=type=bind,src=" + ws + ",dst=/workspace", "--workdir=/workspace", "--entrypoint=sh"}, hard...)
+			"--mount=type=bind,src=" + ws + ",dst=/workspace", "--workdir=/workspace", "--entrypoint=sh"}, append(hard, NoHostProxy()...)...)
 		if o.Runtime != "" {
 			a = append(a, "--runtime="+o.Runtime)
 		}
@@ -200,6 +209,7 @@ func Run(ctx context.Context, o Options, envFor func(proxy, caDir, cacheDir stri
 	for _, p := range git {
 		args = append(args, "--mount=type=bind,readonly,src="+filepath.Join(own, filepath.Base(p))+",dst=/workspace/"+p)
 	}
+	args = append(args, NoHostProxy()...) // what follows can set them again
 	for _, e := range append(envFor("http://gateway:"+Port, "/etc/landwaiter", "/home/agent/.cache"), o.Env...) {
 		args = append(args, "-e", e)
 	}

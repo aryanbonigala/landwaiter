@@ -13,7 +13,12 @@ echo LANDWAITER-CANARY-CREDENTIAL >"$tmp/home/.ssh/id_ed25519" # synthetic
 git init -q "$tmp/ws"
 cp "$root/test/enforced/inside.sh" "$tmp/ws/"
 export LANDWAITER_HOME="$tmp/state"
-"$lw" run --gateway-image landwaiter-gateway:test --image landwaiter-agent:test --workspace "$tmp/ws" -- sh /workspace/inside.sh
+# Docker gives the proxies of these settings to every container, with their passwords.
+p=http://user:LANDWAITER-CANARY-PROXY@proxy.example:1
+mkdir "$tmp/docker" && echo "{\"proxies\":{\"default\":{\"httpProxy\":\"$p\",\"httpsProxy\":\"$p\",\"ftpProxy\":\"$p\",\"allProxy\":\"$p\",\"noProxy\":\"$p\"}}}" >"$tmp/docker/config.json"
+host=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+DOCKER_CONFIG="$tmp/docker" DOCKER_HOST="$host" docker run --rm --entrypoint env landwaiter-agent:test | grep -q "^ALL_PROXY=.*CANARY-PROXY" || { echo "FAIL  the proxy settings of the test do nothing"; exit 1; }
+DOCKER_CONFIG="$tmp/docker" DOCKER_HOST="$host" "$lw" run --gateway-image landwaiter-gateway:test --image landwaiter-agent:test --workspace "$tmp/ws" -- sh /workspace/inside.sh
 "$lw" run --gateway-image landwaiter-gateway:test --image landwaiter-agent:test --workspace "$tmp" -- true 2>/dev/null && { echo "FAIL  workspace containing landwaiter state was accepted"; exit 1; }
 echo "pass  workspace containing landwaiter state is rejected"
 for d in "$tmp/state" "$tmp/home"; do # the default workspace is the current folder
