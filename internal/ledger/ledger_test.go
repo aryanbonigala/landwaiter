@@ -3,6 +3,7 @@ package ledger
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -189,6 +190,9 @@ func TestForSessionSeparation(t *testing.T) {
 }
 
 func TestFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("files get their rights from the folder there")
+	}
 	dir := filepath.Join(t.TempDir(), "ledger")
 	l, err := Open(dir)
 	if err != nil {

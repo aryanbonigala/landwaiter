@@ -45,7 +45,7 @@ const program = "the new program"
 func old(tag string, days int) entry {
 	at := today.AddDate(0, 0, -days)
 	return entry{Tag: tag, Published: at, Assets: []file{{"checksums.txt", at, "sha256:" + sum("x"), ""},
-		{"landwaiter-" + runtime.GOOS + "-" + runtime.GOARCH, at, "sha256:" + sum(program), ""}}}
+		{"landwaiter-" + runtime.GOOS + "-" + runtime.GOARCH + exe, at, "sha256:" + sum(program), ""}}}
 }
 
 func with(e entry, change func(*entry)) entry { change(&e); return e }
@@ -143,7 +143,7 @@ func TestInstall(t *testing.T) {
 		if (err == nil) != c.ok || string(now) != want || string(before) != wantBefore {
 			t.Errorf("%s: %v, program %q, previous %q", name, err, now, before)
 		}
-		if info, err := os.Stat(u.Path); err != nil || info.Mode().Perm() != 0o755 {
+		if info, err := os.Stat(u.Path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
 			t.Errorf("%s: mode %v %v", name, info.Mode(), err)
 		}
 		if c.ok && tried != program+" v0.1.12" {
@@ -156,8 +156,8 @@ func TestInstall(t *testing.T) {
 }
 
 func TestInstallWhereItMayNotWrite(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root may write anywhere")
+	if os.Getuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root may write anywhere, and Windows has no such mode")
 	}
 	u := site(t, program, old("v0.1.12", 9))
 	os.Chmod(filepath.Dir(u.Path), 0o555)
@@ -199,6 +199,9 @@ func TestPackageManagersKeepTheirCopy(t *testing.T) {
 	real, link := filepath.Join(dir, "landwaiter"), filepath.Join(t.TempDir(), "landwaiter")
 	os.WriteFile(real, nil, 0o755)
 	if err := os.Symlink(real, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skip(err) // needs a right that few accounts have
+		}
 		t.Fatal(err)
 	}
 	if _, err := New(link, "", nil); err == nil {
@@ -226,7 +229,11 @@ func TestState(t *testing.T) {
 	if n := Load(h).Note(); n != "" {
 		t.Error(n)
 	}
-	os.WriteFile(filepath.Join(h, stateFile), nil, 0o400) // as if somebody else had written it
+	mode := os.FileMode(0o400)
+	if runtime.GOOS == "windows" {
+		mode = 0o600 // a file that may not be written cannot be replaced there
+	}
+	os.WriteFile(filepath.Join(h, stateFile), nil, mode) // as if somebody else had written it
 	Save(h, State{When: today, Version: "v0.1.12", Problem: "disk full"})
 	if n := Load(h).Note(); !strings.Contains(n, "v0.1.12") || !strings.Contains(n, "disk full") {
 		t.Error(n)
@@ -245,7 +252,7 @@ func TestOldCopiesAcceptThisVersion(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a program")
 	}
-	bin := filepath.Join(t.TempDir(), "landwaiter")
+	bin := filepath.Join(t.TempDir(), "landwaiter"+exe)
 	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v0.1.99", "-o", bin, "../../cmd/landwaiter").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}

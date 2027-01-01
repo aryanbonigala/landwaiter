@@ -71,6 +71,21 @@ jobs:
           command -v wget || brew install wget
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
       - run: test/clients/run.sh dist/landwaiter all
+  # What works on Windows so far. Its tests run in Git Bash, the downloads are real.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: git config --global core.autocrlf false # the tests compare bytes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o dist/landwaiter.exe ./cmd/landwaiter
+      - run: ONLY="npm git pip3" test/clients/run.sh dist/landwaiter.exe
   observe:
     runs-on: ubuntu-latest
     timeout-minutes: 20

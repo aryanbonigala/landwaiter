@@ -96,9 +96,9 @@ func Find(home, dir, command string) []string {
 			}
 			seen[dir] = true
 			for _, f := range project {
-				found, _ := filepath.Glob(filepath.Join(escape(dir), f))
+				found, _ := fs.Glob(os.DirFS(dir), f) // a pattern only for the name, not for the folder
 				for _, p := range found {
-					read(p)
+					read(filepath.Join(dir, p))
 				}
 			}
 			dir = filepath.Dir(dir)
@@ -110,11 +110,6 @@ func Find(home, dir, command string) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// escape stops Glob from giving characters of a directory name a meaning.
-func escape(dir string) string {
-	return regexp.MustCompile(`[\\*?\[]`).ReplaceAllString(dir, `\$0`)
 }
 
 // indexSections keeps the parts of a pyproject.toml that name package indexes,

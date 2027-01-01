@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/aryanbonigala/landwaiter/internal/private"
 	"log"
 	"net/http"
 	"os"
@@ -69,7 +70,7 @@ func loadLastComplete(h string) (time.Time, bool) {
 }
 
 func saveLastComplete(h string, t time.Time) error {
-	if err := os.MkdirAll(h, 0o700); err != nil {
+	if err := private.MkdirAll(h); err != nil {
 		return err
 	}
 	b, err := json.Marshal(lastCompleteFile{LastComplete: t.UTC()})

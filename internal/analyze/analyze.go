@@ -84,7 +84,7 @@ func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
 		if len(e.Path) > maxPath {
 			// No system unpacks it, and names of any length would make every step slow.
 			// Its content is still scanned.
-			long = "long-name: " + Clean(e.Path, 120)
+			long = "long-name: " + Clean(e.Path, 120) + ": the name is longer than any system allows"
 			continue
 		}
 		old := a.files[e.Path]
@@ -103,7 +103,7 @@ func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
 	a.surfaces()
 	for _, e := range closed {
 		if !e.Exec || !e.Binary { // else it is counted as a program
-			a.res.Coverage.Binaries++
+			a.res.Coverage.closed(e.Path)
 		}
 	}
 	a.scanAll()
@@ -111,7 +111,7 @@ func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
 	a.res.RunsOnInstall = len(a.install) > 0
 	a.res.Coverage.Files, a.res.Coverage.Inspected = c.Files, c.Inspected
 	for _, g := range c.Gaps {
-		a.res.Coverage.Gaps = append(a.res.Coverage.Gaps, g.Code+": "+Clean(g.Path, 120))
+		a.res.Coverage.Gaps = append(a.res.Coverage.Gaps, g.Code+": "+cleanPath(g.Path, 120)+": "+Clean(g.Detail, 200))
 	}
 	if long != "" {
 		a.res.Incomplete = true
@@ -199,6 +199,8 @@ func (a *analysis) scanAll() {
 	for _, p := range parts {
 		a.res.Findings = append(a.res.Findings, p.Findings...)
 		a.res.Coverage.Binaries += p.Coverage.Binaries
+		names := p.Coverage.Compiled
+		a.res.Coverage.Compiled = append(a.res.Coverage.Compiled, names[:min(len(names), maxCompiled-len(a.res.Coverage.Compiled))]...)
 	}
 }
 
@@ -276,7 +278,7 @@ func (a *analysis) aside(p string) bool {
 func (a *analysis) file(e *artifact.Entry) {
 	if e.Binary {
 		if e.Exec {
-			a.res.Coverage.Binaries++
+			a.res.Coverage.closed(e.Path)
 		}
 		return
 	}
@@ -330,17 +332,20 @@ func (a *analysis) text(e *artifact.Entry) {
 		if !caps.has(r.all) || (r.any != 0 && !caps.any(r.any)) {
 			continue
 		}
-		loc := hits[lowest(r.all|r.any&caps)]
-		sev := r.sev
+		loc, at, sev := hits[lowest(r.all|r.any&caps)], hits, r.sev
 		if r.id == "beacon.install" && a.ref.Kind == artifact.File {
 			sev = Low // installers look at the machine they are installing on
 		}
 		if r.id == "exec.fetched-import" && a.ref.Kind == artifact.NPM && devLoaders.MatchString(a.ref.Source) && reDevEval.Match(e.Data) {
 			sev = Medium
 		}
-		if r.correlated && sev == Critical && !close(r, caps, hits) {
-			// Unrelated parts of a large bundle are weaker evidence.
-			sev = High
+		if r.correlated && sev == Critical {
+			if near := close(r, caps, hits); near != nil {
+				at = near // the report names the lines that decided
+			} else {
+				// Unrelated parts of a large bundle are weaker evidence.
+				sev = High
+			}
 		}
 		if r.id == "exfil.install" && sev == Critical && a.ref.Kind == artifact.File && !deep && reShell.Match(e.Data) && !caps.any(capUsesKey|secrets&^capCredFile) {
 			// So is an installer that only checks who owns the folder of GnuPG.
@@ -356,7 +361,7 @@ func (a *analysis) text(e *artifact.Entry) {
 			conf = Correlated
 		}
 		a.add(Finding{Rule: r.id, Title: r.title, Category: r.category, Severity: sev, Confidence: conf,
-			Path: e.Path, Line: line(e.Data, loc.off), Excerpt: excerpt(e.Data, loc), Fix: r.fix})
+			Path: e.Path, Line: line(e.Data, loc.off), Excerpt: excerpt(e.Data, loc), Also: places(e.Data, loc, (r.all|r.any)&caps, at), Fix: r.fix})
 	}
 }
 
@@ -392,14 +397,14 @@ func withoutGnuPGCheck(b []byte) []byte {
 
 var reDevEval = regexp.MustCompile(`\bglobalEvalWithSourceUrl\(\w+,\s*\w+\)|\bglobalThis\.evalWithSourceUrl\(\w+,\s*\w+\)|\breturn eval\(body\);\s*throw new Error\(.Failed to load split bundle from URL:`)
 
-// close reports whether the capabilities a rule combines occur near each other.
-func close(r rule, caps capability, hits map[capability]hit) bool {
+// close returns the places if the capabilities a rule combines occur near each other.
+func close(r rule, caps capability, hits map[capability]hit) map[capability]hit {
 	if other, two := hits[capNetworkToo]; two && r.all.has(capNetwork) {
 		second := maps.Clone(hits)
 		second[capNetwork] = other
 		delete(second, capNetworkToo)
-		if close(r, caps, second) {
-			return true
+		if near := close(r, caps, second); near != nil {
+			return near
 		}
 	}
 	const near = 16 << 10
@@ -414,7 +419,10 @@ func close(r rule, caps capability, hits map[capability]hit) bool {
 		}
 		hi = max(hi, h.off)
 	}
-	return hi-lo <= near
+	if hi-lo > near {
+		return nil
+	}
+	return hits
 }
 
 func lowest(c capability) capability { return c & -c }
@@ -422,7 +430,14 @@ func lowest(c capability) capability { return c & -c }
 // budget bounds the time one artifact may take. Running out is a failed check.
 const budget = 120 * time.Second
 
-func line(b []byte, off int) int { return bytes.Count(b[:off], []byte("\n")) + 1 }
+// line returns the number of the line at off. Some patterns begin with the end
+// of the line before; what they found is on the next one.
+func line(b []byte, off int) int {
+	for off < len(b) && b[off] == '\n' {
+		off++
+	}
+	return bytes.Count(b[:off], []byte("\n")) + 1
+}
 
 func excerpt(b []byte, h hit) string {
 	end := min(h.end, h.off+200)
@@ -431,6 +446,31 @@ func excerpt(b []byte, h hit) string {
 		s = bytes.TrimLeft(s, "\n")[:i]
 	}
 	return string(s)
+}
+
+// places returns the lines of the other parts of a combined finding. The first place
+// is often the ordinary half, such as the download, and explains little alone.
+func places(b []byte, first hit, need capability, hits map[capability]hit) []int {
+	at := []hit{first}
+	for c, h := range hits {
+		if need&c != 0 {
+			at = append(at, h)
+		}
+	}
+	return linesOf(b, at)
+}
+
+// linesOf returns the lines of at that differ from that of the first. Their text is
+// left out of the report: it can hold a login that the finding has nothing to do with.
+func linesOf(b []byte, at []hit) (all []int) {
+	first := line(b, at[0].off)
+	for _, h := range at[1:] {
+		if n := line(b, h.off); n != first {
+			all = append(all, n)
+		}
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // maxBlank different invisible characters in a row have no use in a program.

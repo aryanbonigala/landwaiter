@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -91,6 +92,9 @@ func TestFindsAReplacedProgram(t *testing.T) {
 	version = "v0.0.1"
 	defer func() { version = was }()
 	bin := filepath.Join(t.TempDir(), "landwaiter")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v0.0.2", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}

@@ -48,7 +48,7 @@ There is no "restricted" verdict yet. It would have to change what the software 
 
 ## What the agent is told
 
-Package names, paths and file contents are chosen by whoever published them, and an agent reads whatever we print. So messages to agents contain only text written in this repository, digests, and names reduced to a small character set. Excerpts appear only in `landwaiter report`, escaped for the terminal.
+Package names, paths and file contents are chosen by whoever published them, and an agent reads whatever we print. So messages to agents contain only text written in this repository, digests, and names reduced to a small character set. Excerpts appear only in `landwaiter report` and `landwaiter scan`, escaped for the terminal. If a finding needed several things together, the report names the line of each.
 
 ## Who may approve
 

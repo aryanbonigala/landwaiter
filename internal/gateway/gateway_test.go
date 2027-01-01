@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -452,6 +453,9 @@ func TestGitClone(t *testing.T) {
 			c := exec.Command("git", args...)
 			c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "HTTPS_PROXY=" + r.proxy, "GIT_SSL_CAINFO=" + r.caPath,
 				"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1"}
+			if runtime.GOOS == "windows" { // as landwaiter passes it
+				c.Env = append(c.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.sslBackend", "GIT_CONFIG_VALUE_0=openssl")
+			}
 			out, err := c.CombinedOutput()
 			return dst, string(out), err
 		}

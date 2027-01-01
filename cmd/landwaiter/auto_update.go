@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/aryanbonigala/landwaiter/internal/private"
 	"log"
 	"net/http"
 	"os"
@@ -125,7 +126,7 @@ func updateCmd(h string) error {
 	if !update.Newer(released(), "v0.0.0") {
 		return fmt.Errorf("this copy was built from source (%s), so update it the same way", currentVersion())
 	}
-	if err := os.MkdirAll(h, 0o700); err != nil {
+	if err := private.MkdirAll(h); err != nil {
 		return err
 	}
 	v, err := releaseInstaller(h, self, 0)(context.Background())

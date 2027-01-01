@@ -23,7 +23,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/aryanbonigala/landwaiter/internal/analyze"
@@ -52,7 +51,7 @@ func New(path, home string, transport http.RoundTripper) (*Updater, error) {
 		return nil, err
 	}
 	for _, dir := range []string{"/Cellar/", "/nix/store/", "/snap/"} {
-		if strings.Contains(real, dir) {
+		if strings.Contains(filepath.ToSlash(real), dir) {
 			return nil, errors.New("a package manager looks after this copy, so update it there")
 		}
 	}
@@ -118,7 +117,7 @@ func (u *Updater) Find(ctx context.Context, current string, age time.Duration) (
 		return nil, err
 	}
 	var best *Release
-	name := "landwaiter-" + runtime.GOOS + "-" + runtime.GOARCH
+	name := "landwaiter-" + runtime.GOOS + "-" + runtime.GOARCH + exe
 	for _, rel := range list {
 		v, ok := parse(rel.Tag)
 		if !ok || !newer(v, now) || rel.Draft || rel.Prerelease || rel.Published.IsZero() || date.Sub(rel.Published) < age {
@@ -149,7 +148,7 @@ func (u *Updater) Install(ctx context.Context, rel *Release, previous string) er
 			os.Remove(f)
 		}
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(u.Path), ".landwaiter-update-*")
+	tmp, err := os.CreateTemp(filepath.Dir(u.Path), ".landwaiter-update-*"+exe)
 	if err != nil {
 		return fmt.Errorf("cannot write next to %s: %w", u.Path, err)
 	}
@@ -167,7 +166,7 @@ func (u *Updater) Install(ctx context.Context, rel *Release, previous string) er
 	if err := copyFile(u.Path, previous); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), u.Path)
+	return replace(tmp.Name(), u.Path)
 }
 
 func (u *Updater) download(ctx context.Context, rel *Release, to io.Writer) error {
@@ -241,15 +240,6 @@ func tryRun(ctx context.Context, path, version, home string) error {
 		}
 	}
 	return errors.New(foreign(last))
-}
-
-// sameOwner gives a new file to the owner of the old one, because with sudo it would
-// belong to root.
-func sameOwner(f *os.File, old os.FileInfo) error {
-	if st, ok := old.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
-		return f.Chown(int(st.Uid), int(st.Gid))
-	}
-	return nil
 }
 
 // foreign makes text from elsewhere safe to show in a terminal.

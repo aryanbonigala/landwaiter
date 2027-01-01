@@ -73,8 +73,20 @@ func printRecord(w io.Writer, r *ledger.Record, asJSON, sarif bool) error {
 	fmt.Fprintf(w, "\nSource    %s\nDigest    %s\nSize      %d bytes\n", clean(ev.Ref.Source), ev.Ref.Digest, ev.Ref.Size)
 	c := ev.Static.Coverage
 	fmt.Fprintf(w, "Coverage  %d of %d files inspected, %d compiled files not analysed\n", c.Inspected, c.Files, c.Binaries)
-	for _, g := range c.Gaps[:min(len(c.Gaps), 5)] {
-		fmt.Fprintf(w, "          gap: %s\n", clean(g))
+	for _, part := range []struct {
+		what  string
+		names []string
+	}{{"not analysed, compiled", c.Compiled}, {"gap", c.Gaps}} {
+		for i, name := range part.names {
+			if i == 5 {
+				fmt.Fprintf(w, "          %s: … more; use --json\n", part.what)
+				break
+			}
+			fmt.Fprintf(w, "          %s: %s\n", part.what, analyze.Clean(name, 4000)) // a path and a reason, both cut already, but escapes make them longer
+		}
+	}
+	if c.Binaries > 0 && len(c.Compiled) == 0 {
+		fmt.Fprintln(w, "          not analysed, compiled: an older version inspected this and did not record the names")
 	}
 	switch {
 	case ev.Intel == nil:
@@ -103,6 +115,9 @@ func printRecord(w io.Writer, r *ledger.Record, asJSON, sarif bool) error {
 		}
 		if f.Excerpt != "" {
 			fmt.Fprintf(w, "           > %s\n", clean(f.Excerpt))
+		}
+		for _, n := range f.Also {
+			fmt.Fprintf(w, "           together with line %d\n", n)
 		}
 		if f.Fix != "" {
 			fmt.Fprintf(w, "           Fix: %s\n", clean(f.Fix))
@@ -135,9 +150,20 @@ func toSARIF(r *ledger.Record) any {
 		if uri == "" {
 			uri = r.Evidence.Ref.Source
 		}
-		results = append(results, m{"ruleId": f.Rule, "level": level(f.Severity), "message": m{"text": f.Title},
-			"locations":  []m{{"physicalLocation": m{"artifactLocation": m{"uri": uri}, "region": m{"startLine": max(f.Line, 1)}}}},
-			"properties": m{"severity": f.Severity.String(), "confidence": f.Confidence, "basis": f.Basis}})
+		at := func(line int) m {
+			return m{"physicalLocation": m{"artifactLocation": m{"uri": uri}, "region": m{"startLine": max(line, 1)}}}
+		}
+		result := m{"ruleId": f.Rule, "level": level(f.Severity), "message": m{"text": f.Title},
+			"locations":  []m{at(f.Line)},
+			"properties": m{"severity": f.Severity.String(), "confidence": f.Confidence, "basis": f.Basis}}
+		var also []m
+		for _, n := range f.Also {
+			also = append(also, at(n))
+		}
+		if also != nil {
+			result["relatedLocations"] = also
+		}
+		results = append(results, result)
 	}
 	return m{"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
 		"runs": []m{{"tool": m{"driver": m{"name": "landwaiter", "version": analyze.Version, "rules": rules}}, "results": results,

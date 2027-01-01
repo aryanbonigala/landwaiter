@@ -8,9 +8,14 @@ set -u
 lw=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 need=${2:-}
 export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_DEFAULT_TO_LATEST=0
+py=python3 bin=bin
+if [ "${OS:-}" = Windows_NT ]; then # in Git Bash
+	py=python bin=Scripts
+fi
 unset WGETRC PIPX_HOME PIPX_BIN_DIR CARGO_HOME
 export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 # a keychain helper would wait for an answer
 tmp=$(cd "$(mktemp -d)" && pwd -P)
+[ "$bin" = bin ] || tmp=$(cygpath -m "$tmp") # programs outside of Git Bash read it too
 export LANDWAITER_HOME=$tmp/state LANDWAITER_ADDR=127.0.0.1:${PORT:-47793}
 only=${ONLY:-}
 trap '"$lw" stop >/dev/null 2>&1; chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
@@ -40,7 +45,7 @@ check() {
 	fi
 	fresh
 	rm -f "$LANDWAITER_HOME/events.jsonl"
-	if ! HOME=$tmp/home "$lw" exec -- sh -c "$3" >"$tmp/out" 2>&1; then
+	if ! HOME=$tmp/home USERPROFILE=$tmp/home "$lw" exec -- sh -c "$3" >"$tmp/out" 2>&1; then
 		echo "FAIL  $1: install through the gateway"
 		tail -15 "$tmp/out"
 		fail=1
@@ -59,7 +64,7 @@ check() {
 	fi
 	fresh
 	"$lw" stop >/dev/null
-	if (eval "$("$lw" env)" && HOME=$tmp/home sh -c "$3") >"$tmp/out" 2>&1; then
+	if (eval "$("$lw" env)" && HOME=$tmp/home USERPROFILE=$tmp/home sh -c "$3") >"$tmp/out" 2>&1; then
 		echo "FAIL  $1: installed although the gateway was stopped"
 		fail=1
 		return
@@ -75,7 +80,7 @@ check pnpm npm:is-odd@3.0.1 'pnpm add is-odd@3.0.1'
 check yarn npm:is-odd@3.0.1 'yarn add is-odd@3.0.1'
 check "corepack yarn 4" npm:is-odd@3.0.1 'touch yarn.lock && corepack yarn@4.9.2 add is-odd@3.0.1'
 check bun npm:is-odd@3.0.1 'bun add is-odd@3.0.1'
-check pip3 pypi:idna@3.7 'python3 -m venv v && v/bin/pip install idna==3.7'
+check pip3 pypi:idna@3.7 "$py -m venv v && v/$bin/pip install idna==3.7"
 check uv pypi:idna@3.7 'uv venv -q v && VIRTUAL_ENV=v uv pip install idna==3.7'
 check pipx pypi:pycowsay@0.0.0.2 'pipx install pycowsay==0.0.0.2'
 check poetry pypi:idna@3.7 'poetry config virtualenvs.in-project true && poetry add idna==3.7'

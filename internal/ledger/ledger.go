@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/aryanbonigala/landwaiter/internal/private"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,7 +58,7 @@ type Ledger struct {
 // Open creates the ledger directories.
 func Open(dir string) (*Ledger, error) {
 	for _, d := range []string{"records", "static", "quarantine", "tmp"} {
-		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+		if err := private.MkdirAll(filepath.Join(dir, d)); err != nil {
 			return nil, err
 		}
 	}

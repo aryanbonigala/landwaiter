@@ -15,7 +15,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -70,6 +69,7 @@ func TestNothingHidesBehindMany(t *testing.T) {
 }
 
 func TestFollowingHasABudget(t *testing.T) {
+	skipIfRace(t)
 	for name, cmds := range map[string]string{
 		"many commands": strings.Repeat(`{"command":"a"},`, 200_000) + `{"command":"b"}`,
 		"many folders":  `{"command":"` + strings.Repeat("cd a;", 100_000) + `"}`,
@@ -91,15 +91,15 @@ func TestFollowingHasABudget(t *testing.T) {
 		contents := c.Contents()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		start := time.Now()
+		start := cpuTime()
 		r := Run(artifact.Ref{Kind: artifact.Git, Name: "x"}, contents)
-		took := time.Since(start)
+		took := cpuTime() - start
 		runtime.ReadMemStats(&after)
 		if mb := int64(after.HeapSys-before.HeapSys) >> 20; mb > 1000 {
 			t.Errorf("%s: the heap grew by %d MB", name, mb)
 		}
 		t.Logf("%s: %v, incomplete: %v", name, took.Round(time.Millisecond), r.Incomplete)
-		if took > 3*time.Minute { // a second on a computer with nothing else to do
+		if took > 30*time.Second {
 			t.Errorf("%s took %v", name, took)
 		}
 		if name != "many commands" && !r.Incomplete {
@@ -354,6 +354,7 @@ func TestSecondNames(t *testing.T) {
 
 // A few bytes make a link to a large file.
 func TestManyLinksToALargeFile(t *testing.T) {
+	skipIfRace(t)
 	text, bin := strings.Repeat("some text\n", 100_000), "aaaaaaaa\x00"+strings.Repeat("some text\n", 100_000)
 	for name, x := range map[string]struct {
 		kind            artifact.Kind
@@ -384,16 +385,17 @@ func TestManyLinksToALargeFile(t *testing.T) {
 		c := archived(t, files, links...)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		start := time.Now()
+		start := cpuTime()
 		Run(artifact.Ref{Kind: x.kind, Name: "x"}, c)
+		took := cpuTime() - start
 		runtime.ReadMemStats(&after)
-		if d := time.Since(start); d > 3*time.Minute { // about a second on a computer with nothing else to do
-			t.Errorf("%s: took %s", name, d)
+		if took > 30*time.Second {
+			t.Errorf("%s: took %s", name, took)
 		}
 		if n := after.TotalAlloc - before.TotalAlloc; n > 4<<30 { // a copy for each link takes 20 GB
 			t.Errorf("%s: %d MB used", name, n>>20)
 		}
-		t.Log(name, time.Since(start), (after.TotalAlloc-before.TotalAlloc)>>20, "MB")
+		t.Log(name, took, (after.TotalAlloc-before.TotalAlloc)>>20, "MB")
 	}
 }
 
@@ -1124,14 +1126,6 @@ func TestHookAndStartedScriptNameTheSameFile(t *testing.T) {
 	if r := Run(artifact.Ref{Kind: artifact.Git, Name: "x"}, archived(t, files)); worst(r) != want || want < High {
 		t.Errorf("%v instead of %v: %v", worst(r), want, rulesOf(r))
 	}
-}
-
-// cpuTime is what this process has used so far. Unlike the clock, it does not depend
-// much on what else the computer is doing.
-func cpuTime() time.Duration {
-	var u syscall.Rusage
-	syscall.Getrusage(syscall.RUSAGE_SELF, &u)
-	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
 
 // skipIfRace is for tests with a time limit: the race detector takes many times longer.
