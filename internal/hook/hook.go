@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,7 @@ type input struct {
 	ToolInput struct {
 		Command  string `json:"command"`
 		FilePath string `json:"file_path"`
+		Notebook string `json:"notebook_path"`
 	} `json:"tool_input"`
 }
 
@@ -209,11 +211,11 @@ const powerShell = "PowerShell"
 
 func (h Host) preTool(agent Agent, ev input, out io.Writer) error {
 	if ev.Tool != "Bash" && ev.Tool != powerShell {
-		p := ev.ToolInput.FilePath
+		p := cmp.Or(ev.ToolInput.FilePath, ev.ToolInput.Notebook)
 		if agent == Codex {
 			p = ev.ToolInput.Command // apply_patch carries paths in its body
 		}
-		if p != "" && (strings.Contains(slashes(p), slashes(h.Home)+"/") || reOwnPath.MatchString(p)) {
+		if p != "" && (strings.Contains(slashes(p), slashes(h.Home)+"/") || reOwnPath.MatchString(p) || agent != Codex && h.leadsHome(ev.Dir, p)) {
 			return emit(out, specific{Event: ev.Event, Decision: "deny", Reason: ownMsg})
 		}
 		return nil
@@ -259,6 +261,18 @@ func (h Host) preTool(agent Agent, ev input, out io.Writer) error {
 		return emit(out, specific{Event: ev.Event, Context: strings.Join(r.notes, " ")})
 	}
 	return nil
+}
+
+// leadsHome reports whether a file is in landwaiter's folder, also through a link or
+// under another name.
+func (h Host) leadsHome(dir, p string) bool {
+	if _, err := os.Stat(h.Home); err != nil {
+		return false // there is nothing to protect yet
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	return private.Holds(h.Home, p)
 }
 
 // slashes makes paths comparable: Windows has two separators and ignores case.

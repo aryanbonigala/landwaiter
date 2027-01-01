@@ -51,6 +51,24 @@ func TestJudge(t *testing.T) {
 		"/usr/local/bin/landwaiter stop":                          human,
 		"echo '{}' > ~/.landwaiter/policy.json":                   human,
 		"if true; then landwaiter approve x; fi":                  human,
+		"rm -rf ~/.landwaiter":                                    human,
+		`mv "$HOME/.landwaiter" /tmp/x`:                           human,
+		"ln -s /Users/me/.LANDWAITER x":                           human,
+		"grep -r .landwaiter docs":                                allow,
+		"grep -x /.landwaiter .gitignore":                         allow,
+		"python3 -I -m pip install --proxy http://x y":            deny,
+		"python -m pipx install --proxy=http://x y":               deny,
+		"python3.12 -m uv pip install --allow-insecure-host x y":  deny,
+		"python3 -Im pip install --proxy http://x y":              deny,
+		"python3 -mpip install --proxy http://x y":                deny,
+		"python3 -X utf8 -W ignore -m pip install --proxy x y":    deny,
+		"python3 -Xdev -m pip install y":                          allow,
+		"python3 -c 'print(1)' -m pip --proxy x":                  allow,
+		"python3 - -m pip --proxy x":                              allow,
+		"python3 -":                                               allow,
+		"python3 -m":                                              allow,
+		"python -m http.server":                                   allow,
+		"python tool.py -m pip --proxy x":                         allow,
 		"sudo -u root landwaiter stop":                            human,
 		"landwaiter exec -- landwaiter update":                    human,
 		"landwaiter exec landwaiter stop":                         human,
@@ -305,6 +323,35 @@ func TestSessionStartTellsOfAFailedUpdate(t *testing.T) {
 		}
 		if got := strings.Contains(out.String(), "could not update itself to v0.2.0."); got != c.told || strings.Contains(out.String(), "previous instructions") {
 			t.Errorf("%+v: %s", c.state, out.String())
+		}
+	}
+}
+
+func TestOwnFilesThroughLink(t *testing.T) {
+	h := testHost(t)
+	dir := t.TempDir()
+	h.Home = filepath.Join(dir, "state") // not the usual name
+	if err := os.Mkdir(h.Home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(h.Home, filepath.Join(dir, "notes")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Mkdir(filepath.Join(h.Home, "cache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for from, to := range map[string]string{"deep": filepath.Join(h.Home, "cache"), "dangling": "state/new.json", "loop": "loop", "fine": "not/there"} {
+		if err := os.Symlink(to, filepath.Join(dir, from)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := call(t, h, Claude, map[string]any{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "NotebookEdit", "cwd": dir, "tool_input": map[string]string{"notebook_path": "state/x.ipynb"}}); err != nil || s.Decision != "deny" {
+		t.Errorf("notebook: %+v %v", s, err)
+	}
+	for p, want := range map[string]string{"deep/new.json": "deny", "deep/a/b/new.json": "deny", "dangling": "deny", "loop": "deny", "fine": "", "fine/x": "", "notes/policy.json": "deny", filepath.Join(dir, "notes", "new", "x"): "deny", "state/policy.json": "deny", "./x/../state/policy.json": "deny", "other/policy.json": "", "statement.md": ""} {
+		s, err := call(t, h, Claude, map[string]any{"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": dir, "tool_input": map[string]string{"file_path": p}})
+		if err != nil || s.Decision != want {
+			t.Errorf("%s: %+v %v, want %q", p, s, err, want)
 		}
 	}
 }

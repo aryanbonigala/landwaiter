@@ -531,6 +531,7 @@ func runCmd(h string, args []string) (int, error) {
 	fs.StringVar(&o.Image, "image", "node:24-bookworm", "container image that holds the agent")
 	fs.StringVar(&o.Gateway, "gateway-image", "landwaiter-gateway", "gateway image, built as described in docs/enforced.md")
 	fs.StringVar(&o.Workspace, "workspace", ".", "directory the agent may change")
+	fs.StringVar(&o.Branch, "branch", "", "let the agent work in a clone, and bring its commits back as this new branch")
 	fs.StringVar(&o.Runtime, "runtime", "", "OCI runtime, such as runsc for gVisor")
 	fs.StringVar(&o.Memory, "memory", "4g", "memory limit")
 	fs.IntVar(&o.Pids, "pids", 512, "process limit")
@@ -538,6 +539,11 @@ func runCmd(h string, args []string) (int, error) {
 	fs.Var(&env, "env", "environment variable to give the agent (repeatable)")
 	fs.Parse(args)
 	o.Env, o.Command = env, fs.Args()
+	empty := false // such as from a variable that is not set: the agent would get the repository itself
+	fs.Visit(func(f *flag.Flag) { empty = empty || f.Name == "branch" && o.Branch == "" })
+	if empty {
+		return 2, errors.New("--branch needs a name")
+	}
 	if _, err := policy.Load(policyPath(h)); err != nil {
 		return 1, err
 	}
@@ -547,14 +553,18 @@ func runCmd(h string, args []string) (int, error) {
 	if _, err := ca.Load(filepath.Join(h, "ca")); err != nil {
 		return 1, err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	return enforce.Run(ctx, o, proxyEnv)
 }
 
 func isTerminal(f *os.File) bool {
 	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0 && f.Name() != os.DevNull
+	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull) // also a device, and standard input never has its name
+	return err != nil || !os.SameFile(st, null)
 }
 
 // learnRegistries tells the gateway which registries are configured here. It

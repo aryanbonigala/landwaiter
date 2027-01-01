@@ -2,6 +2,7 @@ package enforce
 
 import (
 	"context"
+	"github.com/aryanbonigala/landwaiter/internal/private"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,8 +54,8 @@ func TestHolds(t *testing.T) {
 	}
 	t.Chdir(at("a"))
 	for _, tc := range cases {
-		if got := holds(tc.dir, tc.p); got != tc.want {
-			t.Errorf("holds(%q, %q) = %v, want %v", tc.dir, tc.p, got, tc.want)
+		if got := private.Holds(tc.dir, tc.p); got != tc.want {
+			t.Errorf("private.Holds(%q, %q) = %v, want %v", tc.dir, tc.p, got, tc.want)
 		}
 	}
 }
