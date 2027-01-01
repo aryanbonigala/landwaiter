@@ -106,7 +106,7 @@ $ landwaiter observe suspicious.sh
 SUSPICIOUS  suspicious.sh
   CRITICAL opened decoy credential files during run
            > ~/.ssh/id_ed25519
-  HIGH     changed files that run at login or inside developer tools
+  MEDIUM   changed the shell profile, as many installers do
            > ~/.bashrc
 ```
 
@@ -151,7 +151,7 @@ The samples are known malware that I had not opened, and the malware feed was sw
 
 - It does not watch behaviour unless you use `landwaiter observe` or turn on automatic runs. Malware that hides well enough passes.
 - It does not analyse compiled programs. A directly downloaded binary needs your review. Binaries inside packages are counted in the report, not inspected. Files of up to 4 MB that are not text are read if the command of an install script, `main` or `bin` names them, because they could be scripts in disguise. Two exceptions: what starts like a native program is only read if an install script names it, and at most 64 MB of such files are kept for one package. An install script is not followed everywhere it leads: see [what is followed](docs/architecture.md#what-is-followed).
-- It does not understand what a text asks for. It finds known phrases and known forms of harmful scripts, and [misses most harmful skills](bench/RESULTS.md). Read a skill before you use it.
+- It does not understand what a text asks for. It finds known phrases and known forms of harmful scripts, and [misses most harmful skills and MCP servers](bench/RESULTS.md). Read them before you use them.
 - It does not verify signatures or provenance, or detect typosquatting.
 - In managed mode it does not see: web pages the agent reads with its own fetch tool, MCP servers' own traffic, git over SSH, Homebrew, Docker images, and Go programs on macOS (including `go get` and `gh`).
 - It does not inspect a repository's older commits.

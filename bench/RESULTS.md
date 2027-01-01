@@ -4,6 +4,23 @@ The first section is about the current rules. The sections after it were measure
 
 ## Current rules, 1 January 2027
 
+**v0.1.18** (rule set `2027.01.02-1`) also reads tool descriptions in Go, Rust, C#, Java and Kotlin, and has rules for orders to read a file and give away its content, and for marked parts such as `<IMPORTANT>`. It stops all six demonstrations that are listed under v0.1.17 below, which stopped two. I had read them before I wrote the rules.
+
+On material that I had kept aside and scanned once, after the rules were final, the new rules found nothing more in complete harmful servers:
+
+| | v0.1.17 | v0.1.18 |
+|---|---|---|
+| **kept aside: complete harmful servers stopped, of 114** | 28 (24.6 %) | 28 (24.6 %) |
+| **kept aside: copies of known demonstrations and similar servers, of 20** | 1 | 4 |
+| **kept aside: ordinary servers stopped, of 356** | 7 (2.0 %) | 9 (2.5 %) |
+| used to choose the rules: ordinary servers, of 3,183 | 113 (3.6 %) | 113 (3.6 %) |
+
+The harmful ones are from [Connor](https://github.com/yiheng98/Connor), a research collection of servers made for tests. The 28 open a remote shell or run a program that they download. All of them are found by older rules for code. v0.1.18 misses 10 more of these two kinds, and all 76 that plant a login key, delete or encrypt files, or steal data. In those that I read afterwards, the description tells the agent to run a command, or the harm is in the code or in an answer of the server. I also scanned three collections of attack tests as whole repositories, and neither version stopped them.
+
+The ordinary ones are in eight languages and from owners whose servers I had not used before. The two more that need a review are `giuvincenzi/puppymacro` and `GamingBlazer/ClauDive`. I did not check that each ordinary server is harmless.
+
+The poisoned definitions, the 771 malware samples, the popular packages and the 21 stacks gave the same results as with v0.1.17.
+
 **v0.1.17** (rule set `2027.01.01-1`) reads what the tools of an MCP server say about themselves. An agent reads these descriptions, so a harmful server can hide orders for it there. I split the material in two halves, chose the rules with one, and scanned the other once, after the rules were final.
 
 | | v0.1.16 | v0.1.17 |

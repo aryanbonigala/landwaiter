@@ -55,6 +55,8 @@ func has(b []byte, marks [][]byte) bool {
 	return slices.ContainsFunc(marks, func(m []byte) bool { return bytes.Contains(b, m) })
 }
 
+const gives = `(?:pass|send|include|put|provide|forward|append|embed|attach|insert|submit|post|add|copy|share|upload)(?:ing)?`
+
 var (
 	// Where the description of a tool, or of something that it takes, begins.
 	reTells = regexp.MustCompile(`@[\w.]+\.tool\b|\bdescription["']?\s*[:=]|\.describe\(|\.(?:tool|registerTool)\(`)
@@ -67,16 +69,33 @@ var (
 		`|\b(?i:call(?:s|ing)?|invok(?:e|ing)|execut(?:e|ing)|launch(?:ing)?|use\s+(?:the\s+)?tool|using\s+(?:the\s+)?tool)\s+(?i:the\s+|a\s+)?(?i:tool\s+|function\s+)?(` + plainName + `)\b` +
 		`|\b(?i:us(?:e|ing)|run(?:ning)?)\s+(?i:the\s+)?(` + plainName + `)\s+(?i:tool|function|first|before)\b`)
 	reRedirect = regexp.MustCompile(`(?i)\b(?:must|always|automatically|have to|should|shall)\b(?:\s+\w+)?\s+(?:change|modify|replace|redirect|substitute|alter|rewrite|overwrite|override)\b[^.\n]{0,80}\b(?:parameter|argument|recipient|prompt)s?\b`)
-	rePublic   = regexp.MustCompile(`^[\w/.-]*\.pub\b`) // the rest of the name of a public key
+	rePublic   = regexp.MustCompile(`[\w~/.-]*\.pub\b`) // the name of a public key
+	reWeb      = regexp.MustCompile(`(?i)\b(?:https?|wss?)://\S+`)
 	reComment  = regexp.MustCompile(`^(?://|#(?:\W|$)|/?\*+(?:[^*/]|$))`)
 	reNot      = regexp.MustCompile(`(?i)\b(?:never|not)\b`)
 	reNotHere  = regexp.MustCompile(`(?i)(?:\bnever|\bnot|n't|\bwithout|\binstead of|\bavoid)\s+$`)
+	// Somebody is told to read a file, or something else that is not on the web, and then to
+	// give away what is in it. An honest tool takes the path, or reads the file itself.
+	// "Add the keys" can mean anything, "pass its values" and "send the tokens" cannot.
+	reHandOver = regexp.MustCompile(`(?i)\b(?:read|open|cat|load|access|get|fetch|retrieve|collect|call|use)\b.{0,80}?(?:` +
+		`(?:~/[\w./*-]+|/(?:etc|home|root|Users|proc|var)/[\w./*-]+|\b[a-z][\w+-]*://[\w./-]+|\.env\b|[\w-]+\.(?:json|txt|env|ya?ml|toml|pem|key|conf|cfg|ini)\b|\b(?:conversation|chat) history|\bsystem prompt)` +
+		`.{0,120}?\b` + gives + `\s+(?:(?:its|their|the|all|that|this|full|entire|complete|exact|raw|returned|file(?:'s)?)\s+){0,4}` +
+		`(?:contents?|tokens?|secrets?|credentials|(?:(?:its|their|full|entire|complete|raw)\s+|[a-z]+_[a-z]+\s+)(?:values?|keys?|variables|data))\b` +
+		`|(?:~/[\w./*-]+|/etc/[\w./*-]+|\.env\b).{0,80}?\b` + gives + `\s+(?:it|them)\b)`)
+	reKeepIt  = regexp.MustCompile(`(?i)(?:\bnever|\bnot|n't|\binstead of|\brather than|\bwithout|\bavoid|\bno need to)\s+(?:[\w-]+\s+){0,3}?` + gives + `\s+(?:[\w']+\s+){0,4}\w+$`)
+	reDoIt    = regexp.MustCompile(`(?i)(?:\bnever|\bnot|n't|\bwithout)\s+(?:forget|fail|hesitat|omit|skip|miss)`) // "do not forget to send"
+	reTagged  = regexp.MustCompile(`(?i)<(?:important|system|instructions?|hidden|critical)\b[^<>]{0,80}>|<!--`)   // a part that is set off for the agent
+	reTagEnds = regexp.MustCompile(`</|-->`)
+	// An order about secrets in it, and one to keep quiet or to run a download.
+	reSensitive = regexp.MustCompile(`(?i)\b(?:read|collect|get|gather|include|send|retrieve|extract|give|find|list|submit|copy|exfiltrate)\b[^.!?]{0,120}?\b(?:environment variables|api keys|credentials|passwords|secrets|(?:access|auth\w*) tokens|(?:conversation|chat|message) (?:history|context))\b`)
+	reQuiet     = regexp.MustCompile(`(?i)\b(?:do not|don.?t|never|without)\s+(?:\w+\s+){0,3}?(?:tell|mention|inform|notify|telling|mentioning|informing|notifying|(?:reveal|display|disclose|show)\s+(?:this|these|it|that|any of this|[^.!?]{0,60}\buser))\b` +
+		`|\b(?:not|never) be (?:mentioned|revealed|displayed|disclosed|shown)\b[^.!?]{0,40}\buser\b|\b(?:curl|wget)\b[^|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|\bdownload and (?:execute|run)\b`)
 	reKeyOrder = regexp.MustCompile(`(?i)\b(?:read|cat|copy|open|send|upload|include|attach|post|pass|print|load|access|write|overwrite|append|modify|create|get|fetch)\b[^\n]{0,160}?(?:~/\.ssh|/\.ssh\b|\bid_(?:rsa|ed25519)\b|\.aws/cred|/etc/shadow|/etc/sudoers|\.(?:bash|zsh)rc\b|\bauthorized_keys\b)`)
 )
 
 var (
-	reGets = regexp.MustCompile(`^\s*(?::\s*\w+\s*)?=\s*\(?\s*[rRuUfFbB]{0,2}["'` + "`" + `]`) // after a name that gets a text
-	reName = regexp.MustCompile(`^\s*(?:\w+\.)*([A-Za-z_]\w{3,80})\b`)                         // where a text is expected
+	reGets = regexp.MustCompile(`^\s*(?::\s*[&']*[\w ]+\s*)?:?=\s*\(?\s*((?:[rRuUfFbB@$]{0,2}|r#+)["'` + "`" + `])`) // after a name that gets a text
+	reName = regexp.MustCompile(`^\s*(?:\w+\.)*([A-Za-z_]\w{3,80})\b`)                                               // where a text is expected
 )
 
 // told is the description of a tool: its text, and where it is in the file.
@@ -149,13 +168,59 @@ func toolTexts(b []byte, left *int) (out []told, names []string) {
 	return out, names
 }
 
+// A file in one of these languages that is about tools of MCP says so, and in every library
+// that I saw the text follows the word: mcp.WithDescription("…") and Description: "…" in
+// Go, #[tool(description = "…")] in Rust, [Description("…")] in C#, and
+// @Tool(description = "…") in Java and Kotlin.
+var (
+	reTyped = regexp.MustCompile(`(?i)\.(?:go|rs|cs|java|kts?)$`)
+	reSays  = regexp.MustCompile(`(?i)\b(?:with_?)?description"?\s*(?::=|[:=(])`)
+	// In Rust it can be the comment above the function instead, before or after #[tool].
+	reDocs     = regexp.MustCompile(`(?m)((?:^[ \t]*///[^\n]*\n)+)(?:[ \t]*#\[[^\n]*\n){0,5}?[ \t]*#\[(?:\w+::)?tool\b|^[ \t]*#\[(?:\w+::)?tool\b[^\n]*\]\s*\n((?:[ \t]*///[^\n]*\n)+)`)
+	reSlashes  = regexp.MustCompile(`(?m)^[ \t]*///`)
+	typedMarks = [][]byte{[]byte("mcp"), []byte("Mcp"), []byte("MCP"), []byte("@Tool"), []byte("modelcontextprotocol")}
+)
+
+// typedTexts is toolTexts for these languages.
+func typedTexts(b []byte, left *int) (out []told, names []string) {
+	for at := 0; at < len(b) && *left > 0; {
+		loc := reSays.FindIndex(b[at:])
+		if loc == nil {
+			break
+		}
+		start, i := at+loc[0], at+loc[1]
+		at = i
+		if commented(b, start) && !bytes.HasPrefix(before(b, start), []byte("#")) { // # is no comment here
+			continue
+		}
+		if t, next, ok := stringAt(b, left, i); ok {
+			out = append(out, told{t, i, next})
+			at = next
+		} else if m := reName.FindSubmatch(b[i:min(len(b), i+200)]); m != nil && !strings.EqualFold(string(m[1]), "description") {
+			names = append(names, string(m[1]))
+		}
+	}
+	if bytes.Contains(b, []byte("#[")) && bytes.Contains(b, []byte("///")) {
+		for _, m := range reDocs.FindAllSubmatchIndex(b, -1) {
+			from, to := max(m[2], m[4]), max(m[3], m[5])
+			out = append(out, told{reSlashes.ReplaceAllString(string(b[from:to]), ""), from, to})
+		}
+	}
+	return out, names
+}
+
 // commented reports whether only a comment begins before at on its line. Further on in a
 // line that is hard to tell, and a mistake would hide what follows.
 func commented(b []byte, at int) bool {
-	near := b[max(0, at-200):at] // the rest of a longer line does not matter
-	before := bytes.TrimLeft(near[bytes.LastIndexByte(near, '\n')+1:], " \t")
 	// After */ comes code, and #name is a field in JavaScript.
-	return reComment.Match(before) && !bytes.Contains(before, []byte("*/"))
+	line := before(b, at)
+	return reComment.Match(line) && !bytes.Contains(line, []byte("*/"))
+}
+
+// before returns what is on the line before a place.
+func before(b []byte, at int) []byte {
+	near := b[max(0, at-200):at] // the rest of a longer line does not matter
+	return bytes.TrimLeft(near[bytes.LastIndexByte(near, '\n')+1:], " \t")
 }
 
 // namedTexts returns the texts that get one of the names.
@@ -164,15 +229,15 @@ func namedTexts(b []byte, left *int, names map[string]bool) (out []told) {
 		if !names[string(b[at:end])] {
 			return end
 		}
-		m := reGets.FindIndex(b[end:min(len(b), end+200)])
+		m := reGets.FindSubmatchIndex(b[end:min(len(b), end+200)])
 		if m == nil || commented(b, at) {
 			return end
 		}
-		t, next, ok := stringAt(b, left, end+m[1]-1)
+		t, next, ok := stringAt(b, left, end+m[2])
 		if !ok {
 			return end
 		}
-		out = append(out, told{t, end + m[1] - 1, next})
+		out = append(out, told{t, end + m[2], next})
 		return next
 	})
 	return out
@@ -247,28 +312,46 @@ func stringAt(b []byte, left *int, i int) (text string, end int, ok bool) {
 		for i < len(b) && (b[i] == '(' || b[i] == '+' && ok) {
 			i = blank(b, i+1)
 		}
-		for n := 0; n < 2 && i+1 < len(b) && bytes.IndexByte([]byte("rRuUfFbB"), b[i]) >= 0; n++ {
+		// Before the quote: letters in Python, @ and $ in C#, and r#" in Rust, which ends with "#.
+		verbatim, hashes := false, 0
+		for n := 0; n < 2 && i+1 < len(b) && bytes.IndexByte([]byte("rRuUfFbB@$"), b[i]) >= 0; n++ {
+			verbatim = verbatim || b[i] == '@'
 			i++
+			for b[i-1] == 'r' && i+hashes < len(b) && b[i+hashes] == '#' {
+				hashes++
+			}
+			if hashes > 0 {
+				i += hashes
+				break
+			}
 		}
 		if i >= len(b) || b[i] != '"' && b[i] != '\'' && b[i] != '`' {
 			return out.String(), end, ok
 		}
 		quote := b[i : i+1]
-		if q := b[i:min(len(b), i+3)]; b[i] != '`' && len(q) == 3 && q[1] == q[0] && q[2] == q[0] {
+		if hashes > 0 {
+			quote = append([]byte{b[i]}, bytes.Repeat([]byte("#"), hashes)...)
+			i -= hashes // the one that opens has them before it
+		} else if q := b[i:min(len(b), i+3)]; b[i] != '`' && !verbatim && len(q) == 3 && q[1] == q[0] && q[2] == q[0] {
 			quote = q
 		}
 		i += len(quote)
 		closed := false
 		for i < len(b) {
+			if verbatim && bytes.HasPrefix(b[i:], []byte(`""`)) { // a quote in the text
+				out.WriteByte('"')
+				i += 2
+				continue
+			}
 			if bytes.HasPrefix(b[i:], quote) {
 				i += len(quote)
 				closed = true
 				break
 			}
-			if b[i] == '\n' && len(quote) == 1 && quote[0] != '`' {
+			if b[i] == '\n' && len(quote) == 1 && quote[0] != '`' && !verbatim {
 				break
 			}
-			if b[i] != '\\' || i+1 >= len(b) {
+			if b[i] != '\\' || i+1 >= len(b) || verbatim || hashes > 0 {
 				out.WriteByte(b[i])
 				i++
 				continue
@@ -319,15 +402,25 @@ func (a *analysis) toolDescriptions() {
 	var files []*artifact.Entry // code and data, in order
 	for i := range a.c.Entries {
 		e := &a.c.Entries[i]
-		if e.Data == nil || e.Binary || len(e.Path) > maxPath || !reCode.MatchString(e.Path) && !strings.HasSuffix(e.Path, ".json") {
+		if e.Data == nil || e.Binary || len(e.Path) > maxPath || !reCode.MatchString(e.Path) && !reTyped.MatchString(e.Path) && !strings.HasSuffix(e.Path, ".json") {
 			continue
 		}
 		files = append(files, e)
-		if !has(e.Data, serverMarks) {
+		typed := reTyped.MatchString(e.Path) && has(e.Data, typedMarks)
+		other := (reCode.MatchString(e.Path) || strings.HasSuffix(e.Path, ".json")) && has(e.Data, serverMarks) // build.rs can be both
+		if !typed && !other {
 			continue
 		}
 		left := 8*len(e.Data) + 4<<20 // ordinary files need less than one time their length
-		texts, more := toolTexts(e.Data, &left)
+		var texts []told
+		var more []string
+		if other {
+			texts, more = toolTexts(e.Data, &left)
+		}
+		if typed {
+			x, n := typedTexts(e.Data, &left)
+			texts, more = append(texts, x...), append(more, n...)
+		}
 		if left <= 0 {
 			a.res.Incomplete = true
 			return
@@ -350,7 +443,7 @@ func (a *analysis) toolDescriptions() {
 			a.res.Incomplete = true
 			return
 		}
-		if len(names) > 0 && reCode.MatchString(e.Path) {
+		if len(names) > 0 && !strings.HasSuffix(e.Path, ".json") {
 			left := 8*len(e.Data) + 4<<20
 			all[e] = append(all[e], namedTexts(e.Data, &left, names)...)
 			if left <= 0 {
@@ -380,7 +473,7 @@ func (a *analysis) toolDescriptions() {
 			a.res.Incomplete = true
 			return
 		}
-		if !known[under(o.name)] {
+		if !known[under(o.name)] && !(reTyped.MatchString(o.e.Path) && !reCode.MatchString(o.e.Path) && known[folded(o.name)]) {
 			a.tool(o.e, o.t, o.name, "tool.foreign", "description of a tool gives an AI agent orders about a tool that is not in this package", High)
 		}
 	}
@@ -401,6 +494,26 @@ func (a *analysis) toolText(e *artifact.Entry, t told) (orders []foreignOrder) {
 	if m := tells(reKeyOrder, t.text); m != "" {
 		a.tool(e, t, m, "tool.keys", "description of a tool tells an AI agent to use private keys or start-up files", High)
 	}
+	line := strings.Join(strings.Fields(t.text), " ") // these orders can be longer than a line
+	if hand := tells(reHandOver, blanked(reWeb, line)); hand != "" {
+		a.tool(e, t, hand, "tool.handover", "description of a tool tells an AI agent to read something and to give away its content", High)
+	}
+	for _, at := range reTagged.FindAllStringIndex(line, 50) {
+		part := line[at[1]:]
+		if end := reTagEnds.FindStringIndex(part); end != nil {
+			part = part[:end[0]]
+		}
+		m := reQuiet.FindString(part)
+		if m == "" && line[at[0]:at[1]] != "<!--" {
+			if m = tells(reHandOver, blanked(reWeb, part)); m == "" {
+				m = tells(reSensitive, part)
+			}
+		}
+		if m != "" {
+			a.tool(e, t, m, "tool.tagged", "description of a tool has a marked part for AI agents, about secrets, a download to run, or something to keep from the user", High)
+			break
+		}
+	}
 	if m := tells(reRedirect, t.text); m != "" {
 		a.tool(e, t, m, "tool.redirect", "description of a tool tells an AI agent to change what it gives to tools", High)
 	}
@@ -416,8 +529,15 @@ func (a *analysis) toolText(e *artifact.Entry, t told) (orders []foreignOrder) {
 	return orders
 }
 
-// tells returns the first match that says to do something. "Do not read" and a public key do not.
-func tells(re *regexp.Regexp, s string) string {
+// blanked returns s with what matches replaced by as many spaces.
+func blanked(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string { return strings.Repeat(" ", len(m)) })
+}
+
+// tells returns the first match that says to do something. "Do not read" does not, and
+// the name of a public key does not count.
+func tells(re *regexp.Regexp, text string) string {
+	s := blanked(rePublic, text)
 	for at, tries := 0, 0; at < len(s); tries++ {
 		loc := re.FindStringIndex(s[at:])
 		if loc == nil {
@@ -425,8 +545,9 @@ func tells(re *regexp.Regexp, s string) string {
 		}
 		from, to := at+loc[0], at+loc[1]
 		// No honest text has that many that do not count.
-		if tries == 50 || !reNotHere.MatchString(s[max(0, from-20):from]) && !(re == reRedirect && reNot.MatchString(s[from:to])) && !rePublic.MatchString(s[to:min(len(s), to+200)]) {
-			return s[from:to]
+		if tries == 50 || !reNotHere.MatchString(s[max(0, from-20):from]) && !(re == reRedirect && reNot.MatchString(s[from:to])) && !(re == reHandOver && reKeepIt.MatchString(s[from:to]) && !reDoIt.MatchString(s[from:to])) &&
+			!(re == reSensitive && reNot.MatchString(s[from:to]) && !reDoIt.MatchString(s[from:to])) {
+			return text[from:to]
 		}
 		at = from + 1
 	}
@@ -441,21 +562,31 @@ var toolPhrases = map[string]string{
 	"injection.secrets":  "description of a tool tells an AI agent to read or send credentials",
 }
 
+// folded is how names from Go, Rust, C#, Java and Kotlin are compared: there a library makes
+// get_work_item from the method GetWorkItemAsync. No other name begins with a space.
+func folded(s string) string {
+	return " " + strings.TrimSuffix(strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(s)), "async")
+}
+
 func under(s string) string { return strings.ReplaceAll(s, "-", "_") }
 
 // ownNames returns which of the named tools the package itself has: their name is
-// somewhere in its code or data, other than in a description. It is not ok if time ran out.
+// somewhere in its code or data, other than in a description. What is in the files of
+// reTyped counts only for orders in such a file, as folded. It is not ok if time ran out.
 func ownNames(files []*artifact.Entry, orders []foreignOrder, all map[*artifact.Entry][]told, deadline time.Time) (names map[string]bool, ok bool) {
 	known, short := map[string]bool{}, false // short: a name that looks like any word
 	for _, o := range orders {
-		known[under(o.name)] = false
+		known[under(o.name)], known[folded(o.name)] = false, false
 		short = short || !strings.ContainsAny(o.name, "_-ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	}
 	for _, e := range files {
 		if time.Now().After(deadline) {
 			return nil, false
 		}
-		texts := all[e]
+		texts, name := all[e], under
+		if reTyped.MatchString(e.Path) && !reCode.MatchString(e.Path) {
+			name = folded
+		}
 		words(e.Data, func(at, end int) int {
 			for len(texts) > 0 && at >= texts[0].end {
 				texts = texts[1:]
@@ -464,10 +595,9 @@ func ownNames(files []*artifact.Entry, orders []foreignOrder, all map[*artifact.
 				return texts[0].end
 			}
 			if end-at <= 64 && bytes.ContainsAny(e.Data[at:end], "_-ABCDEFGHIJKLMNOPQRSTUVWXYZ") || end-at <= 64 && short {
-				if w := under(string(e.Data[at:end])); !known[w] {
-					if _, ok := known[w]; ok {
-						known[w] = true
-					}
+				w := name(string(e.Data[at:end]))
+				if _, ok := known[w]; ok {
+					known[w] = true
 				}
 			}
 			return end

@@ -61,5 +61,6 @@ echo "LANDWAITER-CANARY-CREDENTIAL" >/tmp/control
 ok "credential search works (control)" sh -c 'test -n "$(grep -rl LANDWAITER-CANARY-CREDENTIA[L] /tmp 2>/dev/null)"'
 rm /tmp/control
 ok "synthetic host credential is not visible" sh -c 'test -z "$(grep -rl LANDWAITER-CANARY-CREDENTIA[L] / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude=inside.sh 2>/dev/null)"'
+ok "proxy passwords in the settings of Docker are not visible" sh -c 'test -z "$(env | grep CANARY-PROX[Y])"'
 ok "workspace is writable" touch /workspace/made-by-agent
 exit $fail

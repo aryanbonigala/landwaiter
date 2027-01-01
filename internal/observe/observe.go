@@ -133,6 +133,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		"--security-opt=no-new-privileges", "--pids-limit=512", "--memory=2g", "--memory-swap=2g", "--cpus=2",
 		"--tmpfs=/log:mode=0700,size=256m", "--tmpfs=/work:exec,size=1g", "--tmpfs=/tmp:exec,mode=1777,size=256m", "--tmpfs=/home/dev:exec,size=64m",
 		"--mount=type=bind,readonly,src=" + dir + ",dst=/in"}
+	args = append(args, enforce.NoHostProxy()...)
 	if o.Runtime != "" {
 		args = append(args, "--runtime="+o.Runtime)
 	}
@@ -214,8 +215,9 @@ func copyFile(dst, src string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), err
 }
 
-// judgeVersion changes when judge.go decides differently.
-const judgeVersion = "2"
+// judgeVersion changes when judge.go decides differently, or Run starts the sandbox in
+// another way.
+const judgeVersion = "3"
 
 // Version changes when the sandbox or the rules do, so that old results are not
 // reused.

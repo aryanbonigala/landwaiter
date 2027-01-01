@@ -30,7 +30,7 @@ Each has a test. "Managed" assumes the agent does not try to evade; see below.
 | R7 | Artifact text cannot pose as landwaiter's words to the agent | yes | yes | `TestLabelsCannotCarryInstructions` |
 | R8 | The agent cannot approve its own request | guard rail | yes | `TestAgentCannotApprove`, `test/enforced` |
 | R9 | There is no network path except the gateway | **no** | yes | `test/enforced` |
-| R10 | Host credentials are not visible to the agent | **no** | yes | `test/enforced` |
+| R10 | Host credentials are not visible to the agent, other than those in the workspace or its git history and those you pass with `--env` | **no** | yes | `test/enforced` |
 
 These are tests, not proofs. They show the property held in the cases tried.
 
@@ -58,7 +58,7 @@ An agent running as you can, for example, write a script that opens a socket dir
 | Scripts that look like another kind of file | Detects them if they have the name of a script such as `install.sh`, start with `#!` or are named in the command of an npm install script. In a direct download, the readable lines of a file that a shell would run are inspected too, for files up to 4 MB. Another file that is not text is not inspected. [What is followed](architecture.md#what-is-followed) has limits |
 | Agent hooks, MCP definitions, traffic redirection in repositories | Detects |
 | Hidden text, known injection phrases | Detects; paraphrases pass |
-| Orders to the agent in the descriptions of an MCP server's tools, in Python, JavaScript or JSON: to use private keys, to change what other tools get, or about a tool that the package does not have | Detects common forms and asks for a review; in files that are tests, examples or documents by their name or folder it only adds a note, unless an installation starts the file or a link points to it. Orders to read a public key or the settings of an agent pass, as in the best-known public demonstration, and so can an order that names a private key after a public one. Other wording passes, and so do descriptions that are put together or sent while the server runs, and orders about a tool whose name is also somewhere else in the package |
+| Orders to the agent in the descriptions of an MCP server's tools, in Python, JavaScript, Go, Rust, C#, Java, Kotlin or JSON: to use private keys, to read something and give away its content, to change what other tools get, or about a tool that the package does not have; also a part marked with `<IMPORTANT>` or similar with an order about secrets, a download to run or keeping something from the user, or a comment `<!-- -->` with one of the last two | Detects common forms and asks for a review; in files that are tests, examples or documents by their name or folder it only adds a note, unless an installation starts the file or a link points to it. Orders to give away a public key pass. Other wording and other languages than English pass, and so do orders in what a tool answers or in the names of its parameters, and so do descriptions that are put together while the server runs, sent by it, or given to a function first, and orders about a tool whose name is also somewhere else in the package |
 | Prompt injection against the auditor | Not applicable: no model takes part in decisions |
 | Fabricated user approval | Text claiming approval is flagged and has no effect |
 | Known vulnerabilities | Reported. Set `review_vulnerable` to stop them |
