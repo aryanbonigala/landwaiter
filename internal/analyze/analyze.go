@@ -72,6 +72,8 @@ type analysis struct {
 	node   bool                         // the name that is followed is given to something like Node.js
 	from   int                          // how many imports away from the installation its files count
 	work   int                          // spent on following what installation runs
+
+	toolSaid map[ruleIn]bool // of what the description of a tool gave
 }
 
 // Run inspects an opened artifact. inspected are hosts that the user listed, whose
@@ -107,6 +109,7 @@ func Run(ref artifact.Ref, c *artifact.Contents, inspected ...string) Result {
 		}
 	}
 	a.scanAll()
+	a.toolDescriptions()
 	a.res.Findings = unrepeated(a.res.Findings)
 	a.res.RunsOnInstall = len(a.install) > 0
 	a.res.Coverage.Files, a.res.Coverage.Inspected = c.Files, c.Inspected

@@ -29,6 +29,8 @@ jobs:
         run: |
           go test ./internal/artifact -run xx -fuzz FuzzOpen -fuzztime 30s
           go test ./internal/gateway -run xx -fuzz FuzzParseFetch -fuzztime 15s
+          go test ./internal/analyze -run xx -fuzz FuzzText -fuzztime 30s -fuzzminimizetime 20x
+          go test ./internal/hook -run xx -fuzz FuzzJudge -fuzztime 15s -fuzzminimizetime 20x
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10

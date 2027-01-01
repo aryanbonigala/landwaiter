@@ -87,7 +87,7 @@ It has been tested with npm, pnpm, Yarn, Bun, pip, uv, pipx, Poetry, Cargo, git,
 - **Known malware:** [OSV](https://osv.dev), which includes the OpenSSF malicious-packages feed.
 - **Code that runs by itself:** npm lifecycle scripts and what they import, `setup.py`, `build.rs`, `.pth` files, and compiled Python files that replace their source.
 - **What that code does:** reading credentials, collecting the environment, sending data out, decoding and running hidden payloads, registering background tasks, wiping files.
-- **Things aimed at agents:** repositories that install hooks or MCP servers, redirect an agent's traffic, hide invisible text, or carry instructions like "ignore previous instructions", and scripts of skills that hide what they run, report about your computer or stay active in the background.
+- **Things aimed at agents:** repositories that install hooks or MCP servers, redirect an agent's traffic, hide invisible text, or carry instructions like "ignore previous instructions", MCP servers whose tool descriptions contain some known forms of orders for the agent, and scripts of skills that hide what they run, report about your computer or stay active in the background.
 - **Hostile archives:** path traversal, escaping links, duplicate members, archive bombs.
 - **Very new releases** that also run code during installation.
 

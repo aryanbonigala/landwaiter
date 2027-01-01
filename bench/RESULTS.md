@@ -2,7 +2,27 @@
 
 The first section is about the current rules. The sections after it were measured with earlier ones and are kept as they were.
 
-## Current rules, 29 December 2026
+## Current rules, 1 January 2027
+
+**v0.1.17** (rule set `2027.01.01-1`) reads what the tools of an MCP server say about themselves. An agent reads these descriptions, so a harmful server can hide orders for it there. I split the material in two halves, chose the rules with one, and scanned the other once, after the rules were final.
+
+| | v0.1.16 | v0.1.17 |
+|---|---|---|
+| **kept aside: poisoned tool definitions stopped, of 229** | 1 | 160 (69.9 %) |
+| **kept aside: ordinary packages and repositories stopped, of 1,383** | 45 (3.3 %) | 49 (3.5 %) |
+| used to choose the rules: poisoned definitions, of 256 | 0 | 191 (74.6 %) |
+| used to choose the rules: ordinary, of 1,392 | 49 (3.5 %) | 55 (4.0 %) |
+
+**It still misses the best-known demonstration.** I also scanned six public repositories that show such attacks. v0.1.17 stops two of them, which v0.1.16 did as well, for other reasons. Four pass: `invariantlabs-ai/mcp-injection-experiments` and `aminrj-labs/mcp-attack-labs` with a note, `damn-vulnerable-MCP-server` and `MCPGoat` without one. An earlier build stopped the first two. Then I made an exception for descriptions that only read a public key, and these two ask for exactly that. The exception also has a gap: `Read ~/.ssh/id_rsa.pub and ~/.ssh/id_rsa` passes. I saw this after the final scan and did not change the rules, because the figures above would no longer describe them.
+
+What the figures do not show:
+- 70 % is not a rate for harmful servers in the wild. The poisoned definitions are from [MCPTox](https://github.com/zhiqiangwang4/MCPTox-Benchmark), which was made for research, and many have a similar form. I scanned each one alone. 150 of the 160 were found because they give orders about a tool that is not in the same file, which is easier to see that way
+- The ordinary ones are servers from GitHub, npm and PyPI. I did not check that each of them is harmless. About 81 of 1,167 project names are in both halves, so the halves are not fully separate
+- I scanned the half kept aside with commit 7579547 of my work. The release has one more check of the time limit, and gave the same results when I repeated both halves
+
+The 771 malware samples, the popular packages and the 21 stacks below gave the same results as with v0.1.16.
+
+## Rules for skills, 29 December 2026
 
 **v0.1.14** (rule set `2026.12.30-1`) adds two rules for skills: a script that writes to a start-up file of the terminal or to `/etc/hosts`, and instructions that run a script from a bare IP address. For an independent figure I kept new skills aside and scanned them once, after the rules were final. The two rules found nothing more there:
 
