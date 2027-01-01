@@ -66,10 +66,9 @@ func TestRunRefusesWithoutDocker(t *testing.T) {
 	})
 
 	t.Run("workspace contains user home", func(t *testing.T) {
-		u, err := os.UserHomeDir()
-		if err != nil {
-			t.Fatal(err)
-		}
+		u := t.TempDir() // the real one holds the temporary files on Windows, and so the state
+		t.Setenv("HOME", u)
+		t.Setenv("USERPROFILE", u)
 		code, err := Run(context.Background(), Options{Home: t.TempDir(), Workspace: u, Command: []string{"true"}}, envFor)
 		if err == nil || code != 1 || !strings.Contains(err.Error(), "home") {
 			t.Fatalf("code %d err %v", code, err)
