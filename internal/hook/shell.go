@@ -45,6 +45,8 @@ var (
 	reOwnFiles = regexp.MustCompile(`(?i)\.landwaiter` + inside)
 	reOwnPath  = regexp.MustCompile(`(?i)[/\\]\.landwaiter` + inside)
 	reOwnBash  = regexp.MustCompile(`(?i)\.landwaiter/`)
+	reOwnWord  = regexp.MustCompile(`(?i)[^/]/+\.landwaiter$`)       // rm -rf ~/.landwaiter, but not the /.landwaiter of a .gitignore
+	reOwnWords = regexp.MustCompile(`(?i)[^/\\][/\\]+\.landwaiter$`) // in PowerShell
 )
 
 const bypassMsg = "This would route a download around landwaiter's inspection. Run the command without changing proxy or certificate settings. If a download is refused, use the reason given to choose a safer alternative."
@@ -130,6 +132,13 @@ func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, d
 	if len(args) == 0 {
 		return
 	}
+	own := reOwnWord
+	if r.inPowerShell || onWindows {
+		own = reOwnWords
+	}
+	if slices.ContainsFunc(args[1:], own.MatchString) {
+		r.raise(human, ownMsg)
+	}
 	name, rest := program(args[0]), args[1:]
 	has := func(opts ...string) bool {
 		return slices.ContainsFunc(rest, func(a string) bool {
@@ -212,8 +221,26 @@ func judgeCall(r *ruling, args []string, trusted func(host, path string) bool, d
 		for name == "py" && len(rest) > 0 && len(rest[0]) > 1 && rest[0][0] == '-' && rest[0][1] >= '0' && rest[0][1] <= '9' { // py -3.12
 			rest = rest[1:]
 		}
-		if len(rest) > 1 && rest[0] == "-m" && rest[1] == "pip" {
-			judgeCall(r, rest[1:], trusted, depth)
+		for len(rest) > 1 {
+			m := rePython.FindStringSubmatch(rest[0])
+			if m == nil || rest[0] == "-" {
+				break // a script, or -c
+			}
+			if rest = rest[1:]; m[1] == "" {
+				continue
+			}
+			if m[1] == "m" && m[2] != "" { // -mpip
+				rest = append([]string{m[2]}, rest...)
+			}
+			if m[1] == "m" {
+				if slices.Contains([]string{"pip", "pipx", "uv", "poetry", "pdm"}, rest[0]) {
+					judgeCall(r, rest, trusted, depth)
+				}
+				break
+			}
+			if m[2] == "" { // -X dev
+				rest = rest[1:]
+			}
 		}
 	case "git":
 		judgeGit(r, rest, trusted)
@@ -278,6 +305,7 @@ func sshRemote(a string) (host, p string, ok bool) {
 
 var (
 	reHasValue = regexp.MustCompile(`(?i)^-(?:ex.*|ep|version|v|windowstyle|w|inputformat|if|outputformat|o|of|workingdirectory|wd|configurationname|custompipename|settingsfile)$`) // options of powershell
+	rePython   = regexp.MustCompile(`^-[bBdEIOPqRsSuvx]*(?:([mWX])(.*))?$`)                                                                                                          // options of python: the last of them can have a value
 	reNumbered = regexp.MustCompile(`^(pip3|python3)\.\d+$`)
 	reCommand  = regexp.MustCompile(`(?i)^[-/]c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$`)
 	reScript   = regexp.MustCompile(`(?i)^[-/]f(?:i(?:le?)?)?$|\.ps1$`)

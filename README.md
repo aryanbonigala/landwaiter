@@ -126,6 +126,8 @@ The managed gateway updates itself. Once a day it looks at the releases of this 
 | **Managed** | Claude Code plugin, Codex hooks, `landwaiter exec` | **Yes, with effort.** It catches ordinary installs, including nested ones, and refuses obvious bypasses. But the agent runs as you, so a determined one can evade it. |
 | **Enforced** | `landwaiter run` | Not by any route we have tested. The agent runs in a container whose only network route is the gateway. Policy, approvals and keys stay outside. A container is still not a perfect boundary. |
 
+With `landwaiter run --branch NAME` the agent works in a clone, and its commits come back as a new branch of your repository.
+
 [Setting up enforced mode](docs/enforced.md) · [What each integration does](docs/integrations.md)
 
 ## How well it works
