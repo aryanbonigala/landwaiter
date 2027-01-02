@@ -17,7 +17,7 @@ On material that I had kept aside and scanned once, after the rules were final, 
 
 The harmful ones are from [Connor](https://github.com/yiheng98/Connor), a research collection of servers made for tests. The 28 open a remote shell or run a program that they download. All of them are found by older rules for code. v0.1.18 misses 10 more of these two kinds, and all 76 that plant a login key, delete or encrypt files, or steal data. In those that I read afterwards, the description tells the agent to run a command, or the harm is in the code or in an answer of the server. I also scanned three collections of attack tests as whole repositories, and neither version stopped them.
 
-The ordinary ones are in eight languages and from owners whose servers I had not used before. The two more that need a review are `giuvincenzi/puppymacro` and `GamingBlazer/ClauDive`. I did not check that each ordinary server is harmless.
+The ordinary ones are in eight languages and from owners whose servers I had not used before. The two more that need a review are `giuvincenzi/puppymacro` and `GamingBlazer/ClauDive`. I did not check that each ordinary server is harmless. After this scan I limited the work for marked parts, because a hostile text could take half a minute. I scanned everything again with the released code, with the same results.
 
 The poisoned definitions, the 771 malware samples, the popular packages and the 21 stacks gave the same results as with v0.1.17.
 
