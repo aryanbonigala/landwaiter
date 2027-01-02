@@ -23,7 +23,7 @@ It needs Docker and the gateway image from [enforced mode](enforced.md). The fir
 | Contacted a service that hands out addresses for collecting data, such as webhook.site | high |
 | Connected to an address written into the program, instead of a named server | high |
 | Asked a public service for the machine's address or location | high |
-| Changed shell profiles, or the configuration of Claude, Codex, Cursor or VS Code | high |
+| Changed shell profiles, or the configuration of Claude, Codex, Cursor or VS Code | high. For a script that is run directly, a changed shell profile is medium, because many installers do that |
 | Did more than could be recorded | high |
 | Used the network in any other way, with the names it looked up | medium, because many honest packages download something |
 

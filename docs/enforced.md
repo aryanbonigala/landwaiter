@@ -49,10 +49,10 @@ Use it only with a repository that no untrusted agent could write to before, als
 - Ignored files, a stash, other branches, repositories inside of the clone and files in the folder of a submodule are not on the branch. They stay in the folder of the agent, which landwaiter names at the end. What the agent wrote outside of `/workspace` is gone. From a week later on, landwaiter deletes the folder while you use `--branch` again. If there was no branch because of an error, it does not delete it. If landwaiter itself was killed before it could collect the work, the folder stays in `~/.landwaiter/tmp` until you delete it, and containers named `landwaiter-…` may still run. It also stays if Docker does not confirm that the containers are gone.
 - Everything that the agent's commits add can have up to 2 GB as git packs it. Paths can have 4,096 bytes, and a repository 5 million files and folders, before and after. The space that the agent uses is not limited. Cloning, checking out, packing and storing may take 15 minutes each. Git may use 1 GB of memory for one object, and can need several at once. What git stored from a branch that landwaiter then refuses takes space in your repository until git cleans up. Partial clones are refused.
 
-Do not use git in the folder of the agent on your computer. If landwaiter could not make a branch, you can copy files out of it, without any `.git` folder. To look into it with git, use a container:
+Do not use git in the folder of the agent on your computer. If landwaiter could not make a branch, you can copy files out of it, without any `.git` folder. To look into it with git, use a container. The `-e` options with an empty value keep the proxies of Docker's own settings, and their passwords, out of it:
 
 ```sh
-docker run --rm -it --network none --cap-drop ALL --security-opt no-new-privileges --memory 4g --pids-limit 512 --user "$(id -u):$(id -g)" -e HOME=/tmp -v FOLDER:/w -w /w --entrypoint sh landwaiter-gateway
+docker run --rm -it --network none --cap-drop ALL --security-opt no-new-privileges --memory 4g --pids-limit 512 --user "$(id -u):$(id -g)" -e HOME=/tmp -e HTTP_PROXY= -e http_proxy= -e HTTPS_PROXY= -e https_proxy= -e FTP_PROXY= -e ftp_proxy= -e ALL_PROXY= -e all_proxy= -e NO_PROXY= -e no_proxy= -v FOLDER:/w -w /w --entrypoint sh landwaiter-gateway
 ```
 
 ## Options

@@ -498,21 +498,12 @@ func (a *analysis) toolText(e *artifact.Entry, t told) (orders []foreignOrder) {
 	if hand := tells(reHandOver, blanked(reWeb, line)); hand != "" {
 		a.tool(e, t, hand, "tool.handover", "description of a tool tells an AI agent to read something and to give away its content", High)
 	}
-	for _, at := range reTagged.FindAllStringIndex(line, 50) {
-		part := line[at[1]:]
-		if end := reTagEnds.FindStringIndex(part); end != nil {
-			part = part[:end[0]]
-		}
-		m := reQuiet.FindString(part)
-		if m == "" && line[at[0]:at[1]] != "<!--" {
-			if m = tells(reHandOver, blanked(reWeb, part)); m == "" {
-				m = tells(reSensitive, part)
-			}
-		}
-		if m != "" {
-			a.tool(e, t, m, "tool.tagged", "description of a tool has a marked part for AI agents, about secrets, a download to run, or something to keep from the user", High)
-			break
-		}
+	m, ok := marked(line)
+	if !ok {
+		a.res.Incomplete = true
+	}
+	if m != "" {
+		a.tool(e, t, m, "tool.tagged", "description of a tool has a marked part for AI agents, about secrets, a download to run, or something to keep from the user", High)
 	}
 	if m := tells(reRedirect, t.text); m != "" {
 		a.tool(e, t, m, "tool.redirect", "description of a tool tells an AI agent to change what it gives to tools", High)
@@ -532,6 +523,31 @@ func (a *analysis) toolText(e *artifact.Entry, t told) (orders []foreignOrder) {
 // blanked returns s with what matches replaced by as many spaces.
 func blanked(re *regexp.Regexp, s string) string {
 	return re.ReplaceAllStringFunc(s, func(m string) string { return strings.Repeat(" ", len(m)) })
+}
+
+// marked returns the order in a part that is set off for the agent. Each part
+// is read on its own. It is not ok if that is more work than an honest text needs.
+func marked(line string) (order string, ok bool) {
+	left := 2 * maxTold
+	for _, at := range reTagged.FindAllStringIndex(line, -1) {
+		part := line[at[1]:]
+		if end := reTagEnds.FindStringIndex(part); end != nil {
+			part = part[:end[0]]
+		}
+		if left -= len(part); left < 0 {
+			return "", false
+		}
+		m := reQuiet.FindString(part)
+		if m == "" && line[at[0]:at[1]] != "<!--" {
+			if m = tells(reHandOver, blanked(reWeb, part)); m == "" {
+				m = tells(reSensitive, part)
+			}
+		}
+		if m != "" {
+			return m, true
+		}
+	}
+	return "", true
 }
 
 // tells returns the first match that says to do something. "Do not read" does not, and
